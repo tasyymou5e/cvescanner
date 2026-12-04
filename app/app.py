@@ -366,6 +366,7 @@ def index():
         tools=TOOL_VERSIONS,
         feeds=feeds.feed_status(),
         feed_state=feeds.STATE,
+        upload_file_max_mb=UPLOAD_FILE_MAX_MB,
     )
 
 
@@ -425,8 +426,16 @@ def browse_api():
 # ---- folder upload (for folders on drives or network shares the container cannot see)
 UPLOAD_DIR = os.path.join(WORK_DIR, "uploads")
 UPLOAD_MAX = int(os.environ.get("UPLOAD_MAX_MB", "4096")) * 1024 * 1024
+# Larger files (disk images, archives, videos) are skipped: the scanners get nothing from them
+UPLOAD_FILE_MAX_MB = int(os.environ.get("UPLOAD_FILE_MAX_MB", "100"))
 UPLOADS = {}  # id -> bytes received
-app.config["MAX_CONTENT_LENGTH"] = 256 * 1024 * 1024  # per request; the browser sends batches
+app.config["MAX_CONTENT_LENGTH"] = (UPLOAD_FILE_MAX_MB + 160) * 1024 * 1024  # per batch request
+
+
+@app.errorhandler(413)
+def too_large(_e):
+    msg = f"Upload batch too large (files over {UPLOAD_FILE_MAX_MB} MB are skipped)"
+    return (jsonify({"error": msg}), 413) if request.path.startswith("/api/") else (msg, 413)
 
 
 def upload_dir(uid):
@@ -469,6 +478,9 @@ def upload_files(uid):
             continue
         os.makedirs(os.path.dirname(dest), exist_ok=True)
         f.save(dest)
+        if os.path.getsize(dest) > UPLOAD_FILE_MAX_MB * 1048576:
+            os.remove(dest)
+            continue
         UPLOADS[uid] += os.path.getsize(dest)
         if UPLOADS[uid] > UPLOAD_MAX:
             shutil.rmtree(d, ignore_errors=True)

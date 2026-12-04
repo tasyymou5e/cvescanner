@@ -64,8 +64,9 @@ To use a real certificate instead, mount it and set `TLS_CERT` and `TLS_KEY` to 
   read-only over SMB and shows up in Browse; typed `\\server\share\...` paths map to it.
 - **Upload a folder…** works for any folder Windows can open (other drives, mapped drives, UNC shares) with no setup: the
   browser copies it into the container for that scan only and it is deleted afterwards. Dependency and build folders
-  (`node_modules`, `venv`, `dist`, ...) are skipped; `.git` is kept so history is still scanned for secrets. Limit `UPLOAD_MAX_MB`
-  (default 4096).
+  (`node_modules`, `venv`, `dist`, ...) are skipped; `.git` is kept so history is still scanned for secrets. Files over
+  `UPLOAD_FILE_MAX_MB` (default 100, e.g. disk images) are skipped, and Gitleaks skips them in local folders too. Limit
+  `UPLOAD_MAX_MB` (default 4096).
 
 ### Remote repositories
 

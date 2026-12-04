@@ -43,6 +43,7 @@ services:
       TLS_KEY: "${TLS_KEY:-}"
       # Addresses shown on the home page; also put in the certificate (written by start.ps1)
       PUBLISHED_URLS: "${PUBLISHED_URLS:-}"
+      UPLOAD_FILE_MAX_MB: ${UPLOAD_FILE_MAX_MB:-100}
       EXTRA_ROOTS: "${HOST_DRIVE:-C:/}=/host/drive${EXTRA_ROOTS:+;}${EXTRA_ROOTS:-}"
     restart: unless-stopped
 

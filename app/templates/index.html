@@ -210,10 +210,12 @@ document.getElementById('path-in').addEventListener('keydown',e=>{if(e.key==='En
 
 // ---- upload a folder from any drive or network share (copied into the container for this scan only)
 const SKIP_UP=new Set(['node_modules','.venv','venv','__pycache__','dist','build','target','.ruff_cache','.pytest_cache','.mypy_cache','.next','.gradle']);
+const UP_FILE_MAX={{ upload_file_max_mb }}*1048576;
 const upInput=document.getElementById('up-input'),scanBtn=document.querySelector('#scan button[type=submit]');
 upInput.addEventListener('change',async()=>{
   const all=[...upInput.files];upInput.value='';if(!all.length)return;
-  const files=all.filter(f=>!f.webkitRelativePath.split('/').slice(0,-1).some(p=>SKIP_UP.has(p)));
+  const kept=all.filter(f=>!f.webkitRelativePath.split('/').slice(0,-1).some(p=>SKIP_UP.has(p)));
+  const files=kept.filter(f=>f.size<=UP_FILE_MAX),big=kept.length-files.length;
   const top=all[0].webkitRelativePath.split('/')[0];
   const row=document.createElement('div');row.className='upl';row.innerHTML='<span>&#128228; <b>'+esc(top)+'</b></span><span class="muted up-st">starting...</span>';
   document.getElementById('uploads').appendChild(row);const st=row.querySelector('.up-st');
@@ -223,11 +225,13 @@ upInput.addEventListener('change',async()=>{
     for(let i=0;i<files.length;){
       const fd=new FormData();let size=0;
       while(i<files.length&&(size<48e6||!size)&&fd.getAll('files').length<400){fd.append('files',files[i],files[i].webkitRelativePath);size+=files[i].size;i++}
-      const r=await fetch('/api/upload/'+j.id,{method:'POST',body:fd});const k=await r.json();
+      let r,k;
+      try{r=await fetch('/api/upload/'+j.id,{method:'POST',body:fd})}catch(e){throw new Error('connection lost ('+e.message+')')}
+      try{k=await r.json()}catch(e){k={}}
       if(!r.ok)throw new Error(k.error||('HTTP '+r.status));
       sent=i;bytes+=size;st.textContent=sent+' / '+files.length+' files ('+Math.round(100*bytes/(total||1))+'%)';
     }
-    st.textContent=files.length+' files, '+(bytes/1048576).toFixed(1)+' MB'+(all.length>files.length?' ('+(all.length-files.length)+' build/dependency files skipped)':'');
+    st.textContent=files.length+' files, '+(bytes/1048576).toFixed(1)+' MB'+(all.length>kept.length?'; '+(all.length-kept.length)+' build/dependency files skipped':'')+(big?'; '+big+' files over '+(UP_FILE_MAX/1048576)+' MB skipped':'');
     row.insertAdjacentHTML('beforeend','<input type="hidden" name="upload" value="'+j.id+'"><button type="button" class="danger" title="Remove">&times;</button>');
     row.querySelector('button').onclick=()=>{post('/api/upload/'+j.id+'/delete');row.remove();countSel()};
   }catch(e){st.className='bad';st.textContent='Upload failed: '+e.message}

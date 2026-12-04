@@ -181,6 +181,8 @@ def scan_secrets(path, out_file, redact=True):
         "--no-banner",
         "--exit-code",
         "0",
+        "--max-target-megabytes",
+        os.environ.get("UPLOAD_FILE_MAX_MB", "100"),
     ]
     if redact:
         cmd.append("--redact")
