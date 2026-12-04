@@ -8,3 +8,4 @@ __pycache__/
 # scan output
 scan-reports/
 repos/
+docker-compose.override.yml
