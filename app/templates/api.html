@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>API &middot; CVE &amp; Secrets Scanner</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+{% include "_style.html" %}
+<style>
+.api td:first-child{white-space:nowrap;font-family:ui-monospace,Consolas,monospace;font-size:12px}
+.api td{vertical-align:top}
+pre.log{white-space:pre;overflow-x:auto}
+</style></head>
+<body>
+{% set active = "api" %}{% include "_nav.html" %}
+{% set base = request.host_url.rstrip("/") %}
+<main>
+<div class="card">
+  <h2>Scan API</h2>
+  <p>Start a scan of a repo path from a script or a CI job, wait for it or check back later, and fetch the results as JSON.
+    Scans queue with the ones started here and show up under <a href="/reports">Reports</a>.
+    Spec: <a href="/api/v1/openapi.json">/api/v1/openapi.json</a> (OpenAPI 3.1).</p>
+  <h3>Token</h3>
+  {% if token_set %}
+  <p class="ok">An API token is set.</p>
+  {% else %}
+  <p class="bad">No API token is set, so the API only answers calls from a signed-in browser{% if not auth_on %} (or from this PC only){% endif %}.</p>
+  {% endif %}
+  <p>Send it with every call as <code>Authorization: Bearer &lt;token&gt;</code>. It is <code>SCANNER_API_TOKEN</code> in
+    <code>.env</code> next to <code>docker-compose.yml</code>; <code>start.ps1</code> creates one if it is missing.
+    To change it, edit <code>.env</code> and run <code>docker compose up -d</code>. A wrong token is slowed down like a wrong password.</p>
+  <h3>Paths</h3>
+  <p>The same paths as on the scan page work: a folder inside one of the shared folders below (Windows or container path),
+    or a path relative to the repos folder. A plain folder holding git repos is scanned as those repos unless <code>"expand": false</code>.</p>
+  <ul>{% for r in roots %}<li><code>{{ r.label }}</code>{% if r.host and r.host != r.path %} &rarr; <code>{{ r.path }}</code>{% endif %}</li>{% endfor %}</ul>
+</div>
+
+<div class="card">
+  <h2>From PowerShell</h2>
+  <p><code>scan-api.ps1</code> in the scanner folder reads the token from <code>.env</code>, trusts <code>certs\cvescanner.crt</code> for its own calls,
+    waits for the scan and prints the summary. With <code>-FailOn</code> it exits 1 when findings reach that level, for CI.</p>
+<pre class="log">.\scan-api.ps1 -Path {{ example_root.rstrip("/") }}/myrepo
+.\scan-api.ps1 -Path {{ example_root.rstrip("/") }}/myrepo -Url {{ base }} -FailOn high
+.\scan-api.ps1 -Path {{ example_root.rstrip("/") }}/code -NoWait      # start it and return the id</pre>
+  <p>Or call it directly:</p>
+<pre class="log">$h = @{ Authorization = "Bearer $env:SCANNER_API_TOKEN" }
+$body = @{ path = "{{ example_root.rstrip("/") }}/myrepo"; wait = 600 } | ConvertTo-Json
+$scan = Invoke-RestMethod -Method Post -Uri {{ base }}/api/v1/scans -Headers $h -ContentType application/json -Body $body
+$scan.status; $scan.summary</pre>
+</div>
+
+<div class="card">
+  <h2>With curl</h2>
+<pre class="log">curl --cacert certs/cvescanner.crt -H "Authorization: Bearer $SCANNER_API_TOKEN" \
+  -H "Content-Type: application/json" -d '{"path": "{{ example_root.rstrip("/") }}/myrepo", "wait": 600}' \
+  {{ base }}/api/v1/scans
+
+curl --cacert certs/cvescanner.crt -H "Authorization: Bearer $SCANNER_API_TOKEN" {{ base }}/api/v1/scans/&lt;id&gt;</pre>
+</div>
+
+<div class="card api">
+  <h2>Endpoints</h2>
+  <table>
+    <tr><th>Call</th><th>What it does</th></tr>
+    <tr><td>GET /api/v1/health</td><td>Status, tool versions, running and queued scans, and the folders that can be scanned.</td></tr>
+    <tr><td>POST /api/v1/scans</td><td>Start a scan. JSON body:
+      <code>path</code> or <code>paths</code> (folders), and/or <code>url</code> or <code>urls</code> (https git URLs);
+      <code>osv</code> and <code>secrets</code> (default true), <code>expand</code> (default true), <code>show_secrets</code> (default false),
+      <code>git_token</code> (for a private https repo), <code>wait</code> (seconds to wait for the result, up to {{ wait_max }}).
+      Answers <b>202</b> with the scan id while it runs, or <b>200</b> with the results if it finished within <code>wait</code>.</td></tr>
+    <tr><td>GET /api/v1/scans</td><td>Every scan, newest first: status and totals. <code>?limit=20</code> for the latest ones.</td></tr>
+    <tr><td>GET /api/v1/scans/&lt;id&gt;</td><td>Status (<code>queued</code>, <code>running</code>, <code>done</code>, <code>error</code>), the last log lines, and when done:
+      totals, counts per severity, a line per repo, and links to the HTML, PDF and JSON reports.</td></tr>
+    <tr><td>GET /api/v1/scans/&lt;id&gt;/report</td><td>The full report with every finding (the same <code>report.json</code> the Reports page offers).</td></tr>
+    <tr><td>DELETE /api/v1/scans/&lt;id&gt;</td><td>Delete a finished scan and its report.</td></tr>
+    <tr><td>GET /api/v1/openapi.json</td><td>The OpenAPI description, for Postman, Swagger UI or code generators.</td></tr>
+  </table>
+  <p class="muted">Errors come back as <code>{"error": "..."}</code> with 400 (bad body or path), 401 (token), 404 (no such scan) or 409 (still running).</p>
+</div>
+
+<div class="card">
+  <h2>Example result</h2>
+<pre class="log">{
+  "id": "20261204-101500-a1b2c3",
+  "status": "done",
+  "started": "2026-12-04T10:15:00", "finished": "2026-12-04T10:16:12",
+  "targets": ["myrepo"],
+  "summary": {"repos": 1, "vulns": 7, "critical_high": 2, "kev": 0, "secrets": 1,
+              "by_severity": {"CRITICAL": 1, "HIGH": 1, "MODERATE": 5}},
+  "repos": [{"name": "myrepo", "path": "/repos/myrepo", "vulns": 7, "critical_high": 2, "kev": 0, "secrets": 1, "commit": "9f3c2e1"}],
+  "links": {"view": "{{ base }}/report/20261204-101500-a1b2c3", "pdf": "...", "html": "...", "json": "...", "report": "..."}
+}</pre>
+</div>
+</main>
+</body></html>

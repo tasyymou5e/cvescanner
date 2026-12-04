@@ -14,6 +14,7 @@
   The choice is saved in .env (BIND_ADDR, COMPOSE_FILE, PUBLISHED_URLS), so a later plain
   "docker compose up -d" keeps it. Opening the scanner to the network requires a sign-in:
   if SCANNER_PASSWORD is not set yet, a random one is generated, saved in .env and shown once.
+  The same goes for SCANNER_API_TOKEN, the token for the JSON API (/api/v1, see scan-api.ps1).
   The scanner serves HTTPS with its own self-signed certificate (HTTPS=0 in .env for plain HTTP);
   the certificate is copied to certs\cvescanner.crt for importing on other PCs.
 #>
@@ -115,6 +116,15 @@ if ($bind -ne "127.0.0.1" -and -not (Get-EnvValue "SCANNER_PASSWORD")) {
     if (-not (Get-EnvValue "SCANNER_USER")) { Set-EnvValue "SCANNER_USER" "admin" }
 }
 
+# Token for the JSON API (/api/v1), used by scan-api.ps1 and CI jobs
+$newToken = $null
+if (-not (Get-EnvValue "SCANNER_API_TOKEN")) {
+    $bytes = New-Object byte[] 32
+    [System.Security.Cryptography.RandomNumberGenerator]::Fill($bytes)
+    $newToken = [Convert]::ToBase64String($bytes).Replace("+", "-").Replace("/", "_").TrimEnd("=")
+    Set-EnvValue "SCANNER_API_TOKEN" $newToken
+}
+
 Write-Host "`nStarting the scanner ($($files -join ', '))..." -ForegroundColor Cyan
 $composeArgs = @("compose", "up", "-d")
 if ($Build) { $composeArgs += "--build" }
@@ -140,6 +150,10 @@ if ($bind -ne "127.0.0.1") {
         Write-Host "  $newPassword"
     } else { Write-Host " Password: SCANNER_PASSWORD in .env." }
 }
+if ($newToken) {
+    Write-Host "`nNew API token (saved in .env as SCANNER_API_TOKEN; scan-api.ps1 reads it from there):" -ForegroundColor Yellow
+    Write-Host "  $newToken"
+} else { Write-Host "`nAPI: ${scheme}://localhost:$webPort/api (token: SCANNER_API_TOKEN in .env)." }
 
 if ($https -and $ok) {
     New-Item -ItemType Directory -Force (Join-Path $PSScriptRoot "certs") | Out-Null

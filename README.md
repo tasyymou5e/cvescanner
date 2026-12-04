@@ -99,6 +99,25 @@ and fixed versions, the full CVE record (description, NVD and CNA CVSS vectors, 
 the advisory text and its references, plus ASD STIG checks APSC-DV-002630 (patching) and APSC-DV-003110
 (embedded credentials). `/cve?id=CVE-…` looks up any CVE in the local data.
 
+## API
+
+A JSON API at `/api/v1` starts scans from scripts and CI; the **API** page in the GUI has the details and examples, and
+`/api/v1/openapi.json` describes it (OpenAPI 3.1). Calls send `Authorization: Bearer <SCANNER_API_TOKEN>`; `start.ps1`
+creates the token in `.env` if it is missing and shows it once. Scans take the same paths as the scan page and appear under Reports.
+
+| Call                            | Does                                                                                         |
+| ------------------------------- | -------------------------------------------------------------------------------------------- |
+| `POST /api/v1/scans`            | `{"path": "C:/Code/myrepo"}` (or `paths`, `url`, `urls`; `osv`, `secrets`, `expand`, `wait`) |
+| `GET /api/v1/scans/<id>`        | Status, totals, counts per severity, a line per repo, report links                           |
+| `GET /api/v1/scans/<id>/report` | Every finding (`report.json`)                                                                |
+| `GET /api/v1/scans`             | All scans, newest first                                                                      |
+| `DELETE /api/v1/scans/<id>`     | Delete a finished scan                                                                       |
+| `GET /api/v1/health`            | Tool versions, queue, folders that can be scanned                                            |
+
+`scan-api.ps1` wraps it: `.\scan-api.ps1 -Path C:\Code\myrepo -FailOn high, secrets` waits for the scan, prints the
+summary and exits 1 if a critical/high CVE or a secret was found (`-NoWait`, `-OutFile report.json`, `-Url` for another PC).
+It trusts `certs\cvescanner.crt` for its own calls only.
+
 ## CLI (no Docker)
 
 `cvescan.ps1` does the same from PowerShell on Windows: `.\cvescan.ps1 -Install`, then `.\cvescan.ps1 -Path C:\src\repo -Open`.

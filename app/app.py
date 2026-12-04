@@ -5,12 +5,14 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import uuid
 from datetime import datetime
 
 from flask import Flask, abort, jsonify, redirect, render_template, request, send_from_directory, url_for
 
+import api
 import auth
 import feeds
 import gitrepos
@@ -588,15 +590,56 @@ def cve_lookup():
 URL_RE = re.compile(r"^https://[\w.-]+(:\d+)?/[\w./~%-]+$")
 
 
+class Targets(list):
+    """Scan targets, without duplicates (same folder, or same URL with or without .git)."""
+
+    def __init__(self):
+        super().__init__()
+        self.seen = set()
+
+    def add(self, t):
+        key = t.get("path") or t["url"].lower().removesuffix(".git")
+        if key not in self.seen:
+            self.seen.add(key)
+            self.append(t)
+
+    def add_path(self, text, expand=True):
+        """A typed folder path; a plain folder holding git repos becomes those repos when expand is on.
+        Raises ValueError with a message for the user if the path cannot be scanned."""
+        root, p = resolve_user_path(text)
+        if not root:
+            raise ValueError(p)
+        repos = find_git_repos(p) if expand and not is_git_dir(p) else []
+        for rp in repos or [p]:
+            self.add({"kind": "local", "name": path_name(root, rp), "path": rp})
+
+    def add_url(self, url):
+        if not URL_RE.match(url):
+            raise ValueError(f"Only https:// git URLs are supported: {url}")
+        name = url.rstrip("/").removesuffix(".git").split("/")[-1] or "repo"
+        acc = gitrepos.for_url(url)
+        self.add({"kind": "url", "name": name, "url": url, "account": acc["id"] if acc else None})
+
+
+def start_job(targets, opts):
+    """Queue a scan of targets in the background; returns the job (and later report) id."""
+    job_id = datetime.now().strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6]
+    JOBS[job_id] = {
+        "id": job_id,
+        "status": "queued",
+        "log": [],
+        "current": "",
+        "started": datetime.now().isoformat(timespec="seconds"),
+        "targets": [t["name"] for t in targets],
+    }
+    threading.Thread(target=run_job, args=(job_id, targets, opts), daemon=True).start()
+    return job_id
+
+
 @app.post("/scan")
 def start_scan():
-    targets, seen = [], set()
-
-    def add(t):
-        key = t.get("path") or t["url"].lower().removesuffix(".git")
-        if key not in seen:
-            seen.add(key)
-            targets.append(t)
+    targets = Targets()
+    add = targets.add
 
     for rel in request.form.getlist("repo"):
         p = safe_local_path(rel)
@@ -607,12 +650,10 @@ def start_scan():
     for line in typed:
         if not line.strip():
             continue
-        root, p = resolve_user_path(line)
-        if not root:
-            abort(400, p)
-        repos = find_git_repos(p) if expand and not is_git_dir(p) else []
-        for rp in repos or [p]:
-            add({"kind": "local", "name": path_name(root, rp), "path": rp})
+        try:
+            targets.add_path(line, expand)
+        except ValueError as e:
+            abort(400, str(e))
     for uid in request.form.getlist("upload"):
         d = upload_dir(uid)
         tops = [e for e in os.scandir(d) if e.is_dir()] if d else []
@@ -627,11 +668,10 @@ def start_scan():
         url = line.strip()
         if not url:
             continue
-        if not URL_RE.match(url):
-            abort(400, f"Only https:// git URLs are supported: {url}")
-        name = url.rstrip("/").removesuffix(".git").split("/")[-1] or "repo"
-        acc = gitrepos.for_url(url)
-        add({"kind": "url", "name": name, "url": url, "account": acc["id"] if acc else None})
+        try:
+            targets.add_url(url)
+        except ValueError as e:
+            abort(400, str(e))
     for val in request.form.getlist("remote"):  # "<account id>|<clone url>|<full name>"
         acc_id, url, name = (val.split("|", 2) + ["", ""])[:3]
         if URL_RE.match(url) and gitrepos.get(acc_id):
@@ -649,16 +689,7 @@ def start_scan():
         "redact": "show_secrets" not in request.form,
         "token": (request.form.get("token") or "").strip() or None,
     }
-    job_id = datetime.now().strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6]
-    JOBS[job_id] = {
-        "id": job_id,
-        "status": "queued",
-        "log": [],
-        "current": "",
-        "started": datetime.now().isoformat(timespec="seconds"),
-        "targets": [t["name"] for t in targets],
-    }
-    threading.Thread(target=run_job, args=(job_id, targets, opts), daemon=True).start()
+    job_id = start_job(targets, opts)
     return redirect(url_for("job_page", job_id=job_id))
 
 
@@ -762,6 +793,25 @@ def delete_reports():
     for job_id in ids:
         _delete_report(job_id)
     return _back_to_reports()
+
+
+# JSON API for scripts and CI (api.py), and its help page
+app.register_blueprint(api.make_blueprint(sys.modules[__name__]))
+
+
+@app.route("/api")
+def api_docs():
+    return render_template(
+        "api.html",
+        roots=ROOTS,
+        token_set=api_token_set(),
+        example_root=ROOTS[0]["label"],
+        wait_max=api.WAIT_MAX,
+    )
+
+
+def api_token_set():
+    return bool(os.environ.get("SCANNER_API_TOKEN", "").strip())
 
 
 HTTPS = os.environ.get("HTTPS", "1").strip().lower() not in ("0", "false", "no", "off", "")

@@ -34,6 +34,8 @@ services:
       SCANNER_USER: "${SCANNER_USER:-admin}"
       SCANNER_PASSWORD: "${SCANNER_PASSWORD:-}"
       SESSION_HOURS: "${SESSION_HOURS:-12}"
+      # Bearer token for the JSON API at /api/v1 (scripts, CI). start.ps1 generates one.
+      SCANNER_API_TOKEN: "${SCANNER_API_TOKEN:-}"
       # HTTPS=0 serves plain HTTP on PORT instead. HTTPS_PORT must match the published port above.
       HTTPS: "${HTTPS:-1}"
       HTTPS_PORT: "${HTTPS_PORT:-8443}"

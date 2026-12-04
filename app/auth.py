@@ -3,6 +3,8 @@
 Set SCANNER_PASSWORD (and optionally SCANNER_USER, default "admin") to require a login.
 Without a password the GUI only runs when it is published on localhost (BIND_ADDR 127.0.0.1);
 published on the network it refuses to serve until a password is set.
+
+The JSON API under /api/v1 also accepts "Authorization: Bearer <SCANNER_API_TOKEN>", for scripts and CI.
 """
 
 import hashlib
@@ -22,6 +24,9 @@ _PW_HASH = hashlib.sha256(_PW.encode()).digest() if _PW else None
 BIND_ADDR = os.environ.get("BIND_ADDR", "127.0.0.1").strip()
 LOCAL_ONLY = BIND_ADDR in ("", "127.0.0.1", "localhost", "::1")
 ENABLED = _PW_HASH is not None
+_TOKEN = os.environ.get("SCANNER_API_TOKEN", "").strip()
+_TOKEN_HASH = hashlib.sha256(_TOKEN.encode()).digest() if _TOKEN else None
+API_PREFIX = "/api/v1/"
 OPEN = ["login", "logout", "static", "tls_cert"]
 _FAIL_LOCK = threading.Lock()  # failed attempts are serialized and delayed: at most ~30 guesses a minute
 
@@ -47,6 +52,38 @@ def check(user, password):
     ok_user = hmac.compare_digest(user.strip().lower().encode(), USER.lower().encode())
     ok_pw = hmac.compare_digest(hashlib.sha256(password.encode()).digest(), _PW_HASH)
     return ok_user and ok_pw
+
+
+def _bearer():
+    """The token from an "Authorization: Bearer ..." header, or None."""
+    scheme, _, value = request.headers.get("Authorization", "").partition(" ")
+    return value.strip() if scheme.lower() == "bearer" and value.strip() else None
+
+
+def check_token(token):
+    return _TOKEN_HASH is not None and hmac.compare_digest(
+        hashlib.sha256(token.encode()).digest(), _TOKEN_HASH
+    )
+
+
+def _api_auth():
+    """None if the API call may go ahead, else the 401 response."""
+    token = _bearer()
+    if token is not None:
+        if check_token(token):
+            return None
+        with _FAIL_LOCK:
+            time.sleep(2)
+        return jsonify(error="Invalid API token"), 401
+    if ENABLED and session.get("user") == USER:
+        return None  # signed in in the browser
+    if not ENABLED and LOCAL_ONLY and _TOKEN_HASH is None:
+        return None  # same as the GUI: localhost-only with no password set
+    if _TOKEN_HASH is None:
+        return jsonify(
+            error="API token not configured: set SCANNER_API_TOKEN in .env (start.ps1 makes one)"
+        ), 401
+    return jsonify(error="Send the API token as: Authorization: Bearer <SCANNER_API_TOKEN>"), 401
 
 
 def _safe_next(target):
@@ -76,6 +113,8 @@ def init_app(app, data_dir):
     def _require_login():
         if request.endpoint in OPEN:
             return None
+        if request.path.startswith(API_PREFIX):
+            return _api_auth()
         if not ENABLED:
             if LOCAL_ONLY:
                 return None
