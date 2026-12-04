@@ -14,7 +14,7 @@ import time
 from datetime import timedelta
 from urllib.parse import urlsplit
 
-from flask import jsonify, redirect, render_template, request, session, url_for
+from flask import has_request_context, jsonify, redirect, render_template, request, session, url_for
 
 USER = os.environ.get("SCANNER_USER", "admin").strip() or "admin"
 _PW = os.environ.get("SCANNER_PASSWORD", "")
@@ -22,7 +22,7 @@ _PW_HASH = hashlib.sha256(_PW.encode()).digest() if _PW else None
 BIND_ADDR = os.environ.get("BIND_ADDR", "127.0.0.1").strip()
 LOCAL_ONLY = BIND_ADDR in ("", "127.0.0.1", "localhost", "::1")
 ENABLED = _PW_HASH is not None
-OPEN = ["login", "logout", "static"]
+OPEN = ["login", "logout", "static", "tls_cert"]
 _FAIL_LOCK = threading.Lock()  # failed attempts are serialized and delayed: at most ~30 guesses a minute
 
 
@@ -68,7 +68,9 @@ def init_app(app, data_dir):
 
     @app.context_processor
     def _auth_ctx():
-        return {"auth_on": ENABLED, "auth_user": session.get("user")}
+        # Reports are also rendered in background threads, outside any request
+        user = session.get("user") if has_request_context() else None
+        return {"auth_on": ENABLED, "auth_user": user}
 
     @app.before_request
     def _require_login():

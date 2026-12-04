@@ -15,6 +15,7 @@ import auth
 import feeds
 import gitrepos
 import scanner
+import tls
 
 REPOS_ROOT = os.environ.get("REPOS_ROOT", "/repos")
 # Host folder mounted at REPOS_ROOT, so Windows paths typed in the GUI can be mapped
@@ -724,9 +725,74 @@ def delete_report(job_id):
     return redirect("/reports" if request.form.get("next") == "/reports" else url_for("index") + "#reports")
 
 
-if __name__ == "__main__":
-    from waitress import serve
+HTTPS = os.environ.get("HTTPS", "1").strip().lower() not in ("0", "false", "no", "off", "")
+HTTPS_PORT = os.environ.get("HTTPS_PORT", "8443").strip()  # port published on the host
+TLS_INFO = {}
+_HOST_RE = re.compile(r"\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+")
+if HTTPS:
+    app.config["SESSION_COOKIE_SECURE"] = True
 
+
+@app.context_processor
+def _tls_ctx():
+    return {"tls": TLS_INFO}
+
+
+@app.route("/cert.pem")
+def tls_cert():
+    """The scanner's public certificate, to import as trusted on client PCs."""
+    if not TLS_INFO.get("cert"):
+        abort(404)
+    return send_from_directory(
+        os.path.dirname(TLS_INFO["cert"]),
+        os.path.basename(TLS_INFO["cert"]),
+        mimetype="application/x-pem-file",
+        as_attachment=True,
+        download_name="cvescanner.crt",
+    )
+
+
+def redirect_to_https(environ, start_response):
+    """Plain-HTTP listener: send every request to the same host on the HTTPS port."""
+    m = _HOST_RE.match(environ.get("HTTP_HOST") or "")
+    host = m.group(0) if m else "localhost"
+    port = "" if HTTPS_PORT == "443" else ":" + HTTPS_PORT
+    path = environ.get("PATH_INFO") or "/"
+    qs = environ.get("QUERY_STRING")
+    location = f"https://{host}{port}{path}" + (f"?{qs}" if qs else "")
+    start_response("308 Permanent Redirect", [("Location", location), ("Content-Length", "0")])
+    return [b""]
+
+
+def serve_forever():
+    import ssl
+
+    from cheroot import wsgi
+    from cheroot.ssl.builtin import BuiltinSSLAdapter
+
+    servers = []
+    if HTTPS:
+        cert, key, info = tls.ensure_cert(os.environ.get("DATA_DIR", "/data"))
+        TLS_INFO.update(info, cert=cert, fingerprint=tls.fingerprint(cert))
+        main = wsgi.Server(("0.0.0.0", 8443), app, numthreads=8, server_name="cvescanner")
+        main.ssl_adapter = BuiltinSSLAdapter(cert, key)
+        main.ssl_adapter.context.minimum_version = ssl.TLSVersion.TLSv1_2
+        servers += [main, wsgi.Server(("0.0.0.0", 8080), redirect_to_https, numthreads=2)]
+        print(f"GUI on https :8443, http :8080 redirects  (repos: {REPOS_ROOT})", flush=True)
+        print(f"TLS certificate SHA-256 {TLS_INFO['fingerprint']}", flush=True)
+    else:
+        servers.append(wsgi.Server(("0.0.0.0", 8080), app, numthreads=8, server_name="cvescanner"))
+        print(f"cvescanner GUI on http://0.0.0.0:8080  (repos: {REPOS_ROOT})", flush=True)
+    for srv in servers[1:]:
+        threading.Thread(target=srv.safe_start, daemon=True).start()
+    try:
+        servers[0].safe_start()
+    finally:
+        for srv in servers:
+            srv.stop()
+
+
+if __name__ == "__main__":
     os.makedirs(REPORTS_DIR, exist_ok=True)
     os.makedirs(WORK_DIR, exist_ok=True)
     feeds.init_db()
@@ -734,5 +800,4 @@ if __name__ == "__main__":
         float(os.environ.get("FEED_UPDATE_HOURS", "24")),
         [s.strip() for s in os.environ.get("FEED_SOURCES", "nvd,cveorg,stig").split(",") if s.strip()],
     )
-    print(f"cvescanner GUI on http://0.0.0.0:8080  (repos: {REPOS_ROOT})", flush=True)
-    serve(app, host="0.0.0.0", port=8080, threads=8)
+    serve_forever()

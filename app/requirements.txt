@@ -1,4 +1,5 @@
 flask==3.1.*
-waitress==3.0.*
+cheroot==11.*
+cryptography>=44,<52
 ijson==3.*
 weasyprint>=65,<70

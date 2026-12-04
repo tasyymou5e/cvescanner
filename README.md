@@ -9,16 +9,16 @@ One Docker container with a web GUI that runs:
 
 1. Set `REPOS_DIR` in `.env` to the folder holding your repos (mounted read-only at `/repos`).
 2. `docker compose up -d --build`
-3. Open http://localhost:8080, tick local repos and/or paste https Git URLs, click **Scan selected**.
+3. Open https://localhost:8443, tick local repos and/or paste https Git URLs, click **Scan selected**.
 
 Reports (HTML + JSON) are kept in the `cvescanner_reports` volume and listed on the home page;
 each has **Export PDF** (A4 landscape, every finding expanded with its full CVE record; built on first request and cached) and **Download HTML** for a self-contained file.
 
 ### Opening it from other PCs (sign-in)
 
-By default the scanner only answers on http://localhost:8080. Run `.\start.ps1` to choose where it can be opened from:
+By default the scanner only answers on https://localhost:8443. Run `.\start.ps1` to choose where it can be opened from:
 
-- **This PC only:** `http://localhost:8080`, no sign-in needed.
+- **This PC only:** `https://localhost:8443`, no sign-in needed.
 - **All addresses:** localhost plus every address this PC has on its network (adapters with a default gateway).
 - **One address:** localhost plus one address you pick, e.g. `192.168.10.200`.
 
@@ -30,6 +30,25 @@ Anything other than _This PC only_ requires a sign-in. If `SCANNER_PASSWORD` is 
 saves it in `.env` and shows it once; the user name is `SCANNER_USER` (default `admin`). With no password the scanner refuses
 to serve pages on the network. Sessions last `SESSION_HOURS` (default 12); failed sign-ins are slowed to about 30 a minute.
 The containers run inside Docker Desktop's VM, so they cannot get their own DHCP address; they use this PC's addresses.
+
+### HTTPS
+
+The GUI is served over HTTPS on port 8443 (`HTTPS_PORT`); plain http on port 8080 (`PORT`) only redirects to it.
+On first start the scanner creates its own self-signed certificate (EC P-256, valid 825 days) in the `cvescanner_vulndata`
+volume, covering `localhost`, `127.0.0.1` and the addresses in `PUBLISHED_URLS` (add more names, e.g. a DNS name, with
+`TLS_HOSTNAMES`). It is re-created when a new address is needed or it is within 30 days of expiry, and kept otherwise,
+so a rebuild does not change it. The sign-in cookie is marked `Secure`; TLS 1.2 is the minimum.
+
+Browsers warn about a self-signed certificate until it is trusted. `start.ps1` saves it as `certs\cvescanner.crt` and
+prints its SHA-256 fingerprint (also shown on the sign-in page, which has a download link at `/cert.pem`):
+
+- **This PC:** `.\start.ps1 -TrustCert` adds it to your Windows user's trusted root certificates (Windows asks to confirm).
+- **Other PCs:** copy or download the `.crt`, double-click it > **Install Certificate** > **Current User** >
+  **Trusted Root Certification Authorities**. Firefox uses its own store: Settings > Certificates > View Certificates >
+  Authorities > Import. Check the fingerprint before trusting it.
+
+To use a real certificate instead, mount it and set `TLS_CERT` and `TLS_KEY` to the PEM files' paths in the container.
+`HTTPS=0` in `.env` turns HTTPS off and serves plain http on port 8080 (only sensible for _This PC only_).
 
 ### Choosing local folders
 

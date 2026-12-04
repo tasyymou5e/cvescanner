@@ -4,20 +4,24 @@
 
 .EXAMPLE
   .\start.ps1                        # asks: this PC only, all addresses, or one address
-  .\start.ps1 -Listen localhost      # http://localhost:8080 only
+  .\start.ps1 -Listen localhost      # https://localhost:8443 only
   .\start.ps1 -Listen all            # localhost + every network address of this PC
   .\start.ps1 -Listen 192.168.10.200 # localhost + that address
   .\start.ps1 -Listen all -Build     # rebuild the image first
+  .\start.ps1 -TrustCert             # also trust the scanner's certificate for your Windows user
 
 .NOTES
   The choice is saved in .env (BIND_ADDR, COMPOSE_FILE, PUBLISHED_URLS), so a later plain
   "docker compose up -d" keeps it. Opening the scanner to the network requires a sign-in:
   if SCANNER_PASSWORD is not set yet, a random one is generated, saved in .env and shown once.
+  The scanner serves HTTPS with its own self-signed certificate (HTTPS=0 in .env for plain HTTP);
+  the certificate is copied to certs\cvescanner.crt for importing on other PCs.
 #>
 [CmdletBinding()]
 param(
     [string]$Listen,
-    [switch]$Build
+    [switch]$Build,
+    [switch]$TrustCert
 )
 
 $ErrorActionPreference = "Stop"
@@ -50,15 +54,19 @@ $addrs = @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | 
     } | Sort-Object InterfaceAlias, IPAddress)
 
 $port = Get-EnvValue "PORT"; if (-not $port) { $port = "8080" }
+$https = (Get-EnvValue "HTTPS") -notin @("0", "false", "no", "off")
+$httpsPort = Get-EnvValue "HTTPS_PORT"; if (-not $httpsPort) { $httpsPort = "8443" }
+$scheme = if ($https) { "https" } else { "http" }
+$webPort = if ($https) { $httpsPort } else { $port }
 $current = Get-EnvValue "BIND_ADDR"; if (-not $current) { $current = "127.0.0.1" }
 
 if (-not $Listen) {
     $choices = @(
-        [pscustomobject]@{ Bind = "127.0.0.1"; Text = "This PC only        http://localhost:$port" }
-        [pscustomobject]@{ Bind = "0.0.0.0"; Text = "All addresses       localhost + " + (($addrs.IPAddress | ForEach-Object { "${_}:$port" }) -join ", ") }
+        [pscustomobject]@{ Bind = "127.0.0.1"; Text = "This PC only        ${scheme}://localhost:$webPort" }
+        [pscustomobject]@{ Bind = "0.0.0.0"; Text = "All addresses       localhost + " + (($addrs.IPAddress | ForEach-Object { "${_}:$webPort" }) -join ", ") }
     )
     foreach ($a in $addrs) {
-        $choices += [pscustomobject]@{ Bind = $a.IPAddress; Text = ("One address         localhost + {0}:{1}  ({2})" -f $a.IPAddress, $port, $a.InterfaceAlias) }
+        $choices += [pscustomobject]@{ Bind = $a.IPAddress; Text = ("One address         localhost + {0}:{1}  ({2})" -f $a.IPAddress, $webPort, $a.InterfaceAlias) }
     }
     Write-Host "`nWhere should the scanner be reachable?" -ForegroundColor Cyan
     for ($i = 0; $i -lt $choices.Count; $i++) {
@@ -90,9 +98,9 @@ $files = @("docker-compose.yml")
 if (Test-Path "docker-compose.override.yml") { $files += "docker-compose.override.yml" }
 if ($bind -notin @("127.0.0.1", "0.0.0.0")) { $files += "docker-compose.localhost.yml" }
 
-$urls = @("http://localhost:$port")
-if ($bind -eq "0.0.0.0") { $urls += $addrs.IPAddress | ForEach-Object { "http://${_}:$port" } }
-elseif ($bind -ne "127.0.0.1") { $urls += "http://${bind}:$port" }
+$urls = @("${scheme}://localhost:$webPort")
+if ($bind -eq "0.0.0.0") { $urls += $addrs.IPAddress | ForEach-Object { "${scheme}://${_}:$webPort" } }
+elseif ($bind -ne "127.0.0.1") { $urls += "${scheme}://${bind}:$webPort" }
 
 Set-EnvValue "BIND_ADDR" $bind
 Set-EnvValue "COMPOSE_FILE" ($files -join ";")
@@ -116,7 +124,10 @@ if ($LASTEXITCODE -ne 0) { throw "docker compose failed (exit $LASTEXITCODE)" }
 # Wait until it answers
 $ok = $false
 for ($i = 0; $i -lt 90 -and -not $ok; $i++) {
-    try { Invoke-WebRequest "http://127.0.0.1:$port/login" -UseBasicParsing -TimeoutSec 2 | Out-Null; $ok = $true }
+    try {
+        Invoke-WebRequest "${scheme}://127.0.0.1:$webPort/login" -UseBasicParsing -TimeoutSec 2 -SkipCertificateCheck | Out-Null
+        $ok = $true
+    }
     catch { if ($_.Exception.Response) { $ok = $true } else { Start-Sleep 1 } }
 }
 
@@ -128,4 +139,24 @@ if ($bind -ne "127.0.0.1") {
         Write-Host " New password (saved in .env as SCANNER_PASSWORD):" -ForegroundColor Yellow
         Write-Host "  $newPassword"
     } else { Write-Host " Password: SCANNER_PASSWORD in .env." }
+}
+
+if ($https -and $ok) {
+    New-Item -ItemType Directory -Force (Join-Path $PSScriptRoot "certs") | Out-Null
+    $crt = Join-Path $PSScriptRoot "certs\cvescanner.crt"
+    Invoke-WebRequest "https://127.0.0.1:$httpsPort/cert.pem" -SkipCertificateCheck -OutFile $crt
+    $cert = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($crt)
+    Write-Host "`nCertificate: certs\cvescanner.crt  (SHA-256 $($cert.GetCertHashString('SHA256')))"
+    Write-Host "  Covers: $(($cert.Extensions | Where-Object { $_.Oid.Value -eq '2.5.29.17' }).Format($false))"
+    $trusted = Get-ChildItem Cert:\CurrentUser\Root | Where-Object Thumbprint -eq $cert.Thumbprint
+    if ($TrustCert -and -not $trusted) {
+        Write-Host "Adding it to your trusted root certificates (Windows will ask you to confirm)..." -ForegroundColor Cyan
+        Import-Certificate -FilePath $crt -CertStoreLocation Cert:\CurrentUser\Root | Out-Null
+        Write-Host "  Trusted. Restart the browser to stop the certificate warning."
+    } elseif ($trusted) {
+        Write-Host "  Already trusted for your Windows user."
+    } else {
+        Write-Host "  Browsers will warn until it is trusted: run .\start.ps1 -TrustCert, or import the .crt on each PC" -ForegroundColor Yellow
+        Write-Host "  (Windows: double-click > Install Certificate > Current User > Trusted Root Certification Authorities)."
+    }
 }

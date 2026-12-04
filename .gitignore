@@ -9,3 +9,5 @@ __pycache__/
 scan-reports/
 repos/
 docker-compose.override.yml
+# certificate exported by start.ps1
+certs/

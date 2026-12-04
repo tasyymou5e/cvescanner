@@ -22,6 +22,11 @@
     <button type="submit">Sign in</button>
   </form>
 {% endif %}
+{% if tls.self_signed %}
+  <p class="muted" style="font-size:12px;margin:16px 0 0;word-break:break-all">This connection uses the scanner's own
+    certificate. Check that your browser shows SHA-256 <code>{{ tls.fingerprint }}</code>, or
+    <a href="/cert.pem">download the certificate</a> to trust it on this PC.</p>
+{% endif %}
 </div>
 </main>
 </body></html>

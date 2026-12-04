@@ -8,6 +8,8 @@ services:
     ports:
       # BIND_ADDR: 127.0.0.1 = this PC only, 0.0.0.0 = localhost + every network address of this PC,
       # or one address such as 192.168.10.200. Anything but 127.0.0.1 needs SCANNER_PASSWORD. See start.ps1.
+      # HTTPS (self-signed certificate unless TLS_CERT/TLS_KEY are set); plain HTTP redirects to it
+      - "${BIND_ADDR:-127.0.0.1}:${HTTPS_PORT:-8443}:8443"
       - "${BIND_ADDR:-127.0.0.1}:${PORT:-8080}:8080"
     volumes:
       # Folder whose repos show up in the GUI (read-only). Change REPOS_DIR in .env.
@@ -32,7 +34,14 @@ services:
       SCANNER_USER: "${SCANNER_USER:-admin}"
       SCANNER_PASSWORD: "${SCANNER_PASSWORD:-}"
       SESSION_HOURS: "${SESSION_HOURS:-12}"
-      # Addresses shown on the home page (written by start.ps1)
+      # HTTPS=0 serves plain HTTP on PORT instead. HTTPS_PORT must match the published port above.
+      HTTPS: "${HTTPS:-1}"
+      HTTPS_PORT: "${HTTPS_PORT:-8443}"
+      # Extra host names for the certificate (localhost and PUBLISHED_URLS hosts are always included)
+      TLS_HOSTNAMES: "${TLS_HOSTNAMES:-}"
+      TLS_CERT: "${TLS_CERT:-}"
+      TLS_KEY: "${TLS_KEY:-}"
+      # Addresses shown on the home page; also put in the certificate (written by start.ps1)
       PUBLISHED_URLS: "${PUBLISHED_URLS:-}"
       EXTRA_ROOTS: "${HOST_DRIVE:-C:/}=/host/drive${EXTRA_ROOTS:+;}${EXTRA_ROOTS:-}"
     restart: unless-stopped
