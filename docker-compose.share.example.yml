@@ -1,0 +1,24 @@
+# Mount a Windows network share (SMB/CIFS) and another drive so Browse can reach them.
+#
+# 1. Copy this file to docker-compose.override.yml (Compose loads it automatically).
+# 2. Add to .env:
+#      NET_SHARE=//fileserver/code        (forward slashes)
+#      NET_USER=DOMAIN\username           (or just username)
+#      NET_PASSWORD=...                   (.env is git-ignored)
+#      EXTRA_ROOTS=//fileserver/code=/host/share;D:/=/host/d
+# 3. docker compose up -d
+#
+# Paths like \fileserver\code\project typed in the GUI then map to /host/share/project.
+services:
+  cvescanner:
+    volumes:
+      - netshare:/host/share:ro
+      - "D:/:/host/d:ro" # another local drive; remove if you have no D:
+
+volumes:
+  netshare:
+    driver: local
+    driver_opts:
+      type: cifs
+      device: "${NET_SHARE}"
+      o: "ro,username=${NET_USER},password=${NET_PASSWORD},vers=3.0,uid=10001,gid=10001"

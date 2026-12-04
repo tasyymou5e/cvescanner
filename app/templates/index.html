@@ -31,7 +31,12 @@
       <textarea name="paths" id="paths" rows="2" placeholder="{{ (repos_host or repos_root) ~ '/my-project' }}"></textarea>
       <button type="button" class="secondary" onclick="openBrowser()">Browse&hellip;</button>
     </div>
-    <p class="muted" style="margin:4px 0 0;font-size:12px">Any folder inside <code>{{ repos_host or repos_root }}</code>, as a full path or relative to it. To reach other folders, change <code>REPOS_DIR</code> in <code>.env</code>.</p>
+    <p class="muted" style="margin:4px 0 0;font-size:12px">Shared with the scanner: {% for r in roots %}<code>{{ r.label }}</code>{% if not loop.last %}, {% endif %}{% endfor %}.
+      Type a full path or browse them.</p>
+    <p style="margin:12px 0 0"><button type="button" class="secondary" onclick="upInput.click()">Upload a folder&hellip;</button>
+      <span class="muted" style="font-size:12px">for any other drive, mapped drive or network share: the browser copies it in for this scan only.</span></p>
+    <input type="file" id="up-input" webkitdirectory multiple hidden>
+    <div id="uploads"></div>
   </div>
 
   <div class="card">
@@ -86,10 +91,11 @@
 
 <dialog id="browser">
   <div class="br-head"><b>Choose a folder</b><button type="button" class="secondary" onclick="browser.close()">Close</button></div>
+  <input type="text" id="br-go" placeholder="Go to path, e.g. C:/Projects or //server/share/repo (press Enter)" style="margin-top:10px">
   <div id="br-crumbs" class="br-crumbs"></div>
   <div class="repolist" id="br-list" style="max-height:50vh"></div>
   <p class="bad" id="br-msg"></p>
-  <div class="br-foot"><span class="muted" id="br-cur"></span><button type="button" onclick="addPath(BR.rel)">Add this folder</button></div>
+  <div class="br-foot"><span class="muted" id="br-cur"></span><button type="button" id="br-add" onclick="addPath(BR.path)">Add this folder</button></div>
 </dialog>
 
 <div class="card" id="feeds">
@@ -141,31 +147,62 @@ async function pollFeeds(){
 pollFeeds();
 function toggleAll(v){document.querySelectorAll('#repolist label').forEach(l=>{if(l.style.display!=='none')l.querySelector('input').checked=v})}
 // ---- folder picker
-const browser=document.getElementById('browser'),BR={rel:'',root:''};
+const browser=document.getElementById('browser'),BR={path:'{{ (roots[0].label if roots else "")|e }}'};
 const esc=t=>String(t??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-function openBrowser(){browser.showModal();loadDir(BR.rel)}
-async function loadDir(rel){
+function openBrowser(){browser.showModal();loadDir(BR.path)}
+async function loadDir(path){
   const msg=document.getElementById('br-msg');msg.textContent='';
-  const r=await fetch('/api/browse?path='+encodeURIComponent(rel));const j=await r.json();
+  const r=await fetch('/api/browse?path='+encodeURIComponent(path));const j=await r.json();
   if(!r.ok){msg.textContent=j.error;return}
-  Object.assign(BR,{rel:j.rel,root:j.root});
-  const parts=j.rel?j.rel.split('/'):[];let acc='';
-  document.getElementById('br-crumbs').innerHTML='<a href="#" data-rel="">'+esc(j.root)+'</a>'+parts.map(p=>{acc=acc?acc+'/'+p:p;return ' / <a href="#" data-rel="'+esc(acc)+'">'+esc(p)+'</a>'}).join('');
-  document.getElementById('br-cur').textContent=j.display+(j.git?'  (git repo)':'');
+  BR.path=j.path;
+  // breadcrumbs: Shared folders / <root> / a / b
+  let crumbs='<a href="#" data-path="">Shared folders</a>';
+  if(j.path){const segs=j.path.split('/');let acc='';
+    segs.forEach((p,i)=>{acc=i?acc+'/'+p:p;if(p==='')return;crumbs+=' / <a href="#" data-path="'+esc(i===0&&/:$/.test(p)?p+'/':acc)+'">'+esc(p)+'</a>'})}
+  document.getElementById('br-crumbs').innerHTML=crumbs;
+  document.getElementById('br-cur').textContent=j.path?(j.path+(j.git?'  (git repo)':'')):'Pick a shared folder';
+  document.getElementById('br-add').disabled=!j.path;
   document.getElementById('br-list').innerHTML=(j.parent!==null?'<div class="br-row" data-open="'+esc(j.parent)+'"><span>&#8617; ..</span></div>':'')+
-    (j.dirs.length?j.dirs.map(d=>'<div class="br-row" data-open="'+esc(d.rel)+'"><span>&#128193; '+esc(d.name)+'</span>'+(d.git?'<span class="tag git">git</span>':'')+
-      '<button type="button" class="linkbtn" data-add="'+esc(d.rel)+'">Add</button></div>').join(''):'<p class="muted" style="padding:6px 10px">No subfolders.</p>');
+    (j.dirs.length?j.dirs.map(d=>'<div class="br-row" data-open="'+esc(d.path)+'"><span>'+(d.root?'&#128421; ':'&#128193; ')+esc(d.name)+'</span>'+
+      (d.git?'<span class="tag git">git</span>':'')+(d.missing?'<span class="tag">not mounted</span>':'')+
+      (d.root?'':'<button type="button" class="linkbtn" data-add="'+esc(d.path)+'">Add</button>')+'</div>').join(''):'<p class="muted" style="padding:6px 10px">No subfolders.</p>');
 }
-document.getElementById('br-crumbs').addEventListener('click',e=>{const a=e.target.closest('a');if(a){e.preventDefault();loadDir(a.dataset.rel)}});
+document.getElementById('br-crumbs').addEventListener('click',e=>{const a=e.target.closest('a');if(a){e.preventDefault();loadDir(a.dataset.path)}});
 document.getElementById('br-list').addEventListener('click',e=>{const b=e.target.closest('[data-add]');if(b){e.stopPropagation();addPath(b.dataset.add);return}
   const row=e.target.closest('[data-open]');if(row)loadDir(row.dataset.open)});
-function addPath(rel){
-  const box=[...document.querySelectorAll('#repolist input')].find(i=>i.value===rel);
-  if(box){box.checked=true}else{const t=document.getElementById('paths');const full=BR.root+(rel?'/'+rel:'');
-    const lines=t.value.split('\n').filter(l=>l.trim());if(!lines.includes(full))lines.push(full);t.value=lines.join('\n')}
-  const m=document.getElementById('br-msg');m.className='ok';m.textContent='Added '+(rel||BR.root);setTimeout(()=>{m.textContent='';m.className='bad'},2500);
+document.getElementById('br-go').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();loadDir(e.target.value)}});
+function addPath(path){
+  const t=document.getElementById('paths');const lines=t.value.split('\n').filter(l=>l.trim());
+  if(!lines.includes(path))lines.push(path);t.value=lines.join('\n');
+  const m=document.getElementById('br-msg');m.className='ok';m.textContent='Added '+path;setTimeout(()=>{m.textContent='';m.className='bad'},2500);
   countSel();
 }
+
+// ---- upload a folder from any drive or network share (copied into the container for this scan only)
+const SKIP_UP=new Set(['node_modules','.venv','venv','__pycache__','dist','build','target','.ruff_cache','.pytest_cache','.mypy_cache','.next','.gradle']);
+const upInput=document.getElementById('up-input'),scanBtn=document.querySelector('#scan button[type=submit]');
+upInput.addEventListener('change',async()=>{
+  const all=[...upInput.files];upInput.value='';if(!all.length)return;
+  const files=all.filter(f=>!f.webkitRelativePath.split('/').slice(0,-1).some(p=>SKIP_UP.has(p)));
+  const top=all[0].webkitRelativePath.split('/')[0];
+  const row=document.createElement('div');row.className='upl';row.innerHTML='<span>&#128228; <b>'+esc(top)+'</b></span><span class="muted up-st">starting...</span>';
+  document.getElementById('uploads').appendChild(row);const st=row.querySelector('.up-st');
+  scanBtn.disabled=true;
+  try{
+    const j=await (await post('/api/upload/start')).json();let sent=0,bytes=0,total=files.reduce((a,f)=>a+f.size,0);
+    for(let i=0;i<files.length;){
+      const fd=new FormData();let size=0;
+      while(i<files.length&&(size<48e6||!size)&&fd.getAll('files').length<400){fd.append('files',files[i],files[i].webkitRelativePath);size+=files[i].size;i++}
+      const r=await fetch('/api/upload/'+j.id,{method:'POST',body:fd});const k=await r.json();
+      if(!r.ok)throw new Error(k.error||('HTTP '+r.status));
+      sent=i;bytes+=size;st.textContent=sent+' / '+files.length+' files ('+Math.round(100*bytes/(total||1))+'%)';
+    }
+    st.textContent=files.length+' files, '+(bytes/1048576).toFixed(1)+' MB'+(all.length>files.length?' ('+(all.length-files.length)+' build/dependency files skipped)':'');
+    row.insertAdjacentHTML('beforeend','<input type="hidden" name="upload" value="'+j.id+'"><button type="button" class="danger" title="Remove">&times;</button>');
+    row.querySelector('button').onclick=()=>{post('/api/upload/'+j.id+'/delete');row.remove();countSel()};
+  }catch(e){st.className='bad';st.textContent='Upload failed: '+e.message}
+  finally{scanBtn.disabled=false;countSel()}
+});
 
 // ---- git accounts, repo picker, cached clones
 const HOSTS={github:'github.com',gitlab:'gitlab.com',gitea:'',other:''};
@@ -233,7 +270,7 @@ async function loadMirrors(){
 async function updateMirrors(){await post('/api/git/mirrors/update');mrRunning=true;loadMirrors()}
 async function delMirror(id){if(confirm('Delete this cached clone? It will be cloned again on the next scan.')){await post('/api/git/mirrors/'+id+'/delete');loadMirrors()}}
 function countSel(){const n=document.querySelectorAll('#scan input[type=checkbox][name=repo]:checked, #scan input[name=remote]:checked, #scan input[name=mirror]:checked').length+
-  document.getElementById('paths').value.split('\n').filter(l=>l.trim()).length;document.getElementById('sel-count').textContent=n?n+' selected':''}
+  document.getElementById('paths').value.split('\n').filter(l=>l.trim()).length+document.querySelectorAll('#scan input[name=upload]').length;document.getElementById('sel-count').textContent=n?n+' selected':''}
 document.getElementById('scan').addEventListener('change',countSel);document.getElementById('paths').addEventListener('input',countSel);
 loadAccounts();loadMirrors();
 </script>

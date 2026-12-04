@@ -10,6 +10,8 @@ services:
     volumes:
       # Folder whose repos show up in the GUI (read-only). Change REPOS_DIR in .env.
       - "${REPOS_DIR:-./repos}:/repos:ro"
+      # Whole local drive, read-only, so Browse can reach any folder on it (HOST_DRIVE in .env)
+      - "${HOST_DRIVE:-C:/}:/host/drive:ro"
       # Saved HTML/JSON reports
       - reports:/reports
       # Local NVD / CVE.org / STIG database
@@ -22,6 +24,8 @@ services:
       STIG_URL: "${STIG_URL:-}"
       # Same folder as REPOS_DIR, so Windows paths typed in the GUI map to /repos
       REPOS_HOST_DIR: "${REPOS_DIR:-./repos}"
+      # Extra folders shown in Browse: "<host path>=<container path>;..."
+      EXTRA_ROOTS: "${HOST_DRIVE:-C:/}=/host/drive${EXTRA_ROOTS:+;}${EXTRA_ROOTS:-}"
     restart: unless-stopped
 
 volumes:

@@ -80,31 +80,96 @@ def safe_local_path(rel):
     return p if os.path.isdir(p) else None
 
 
-def resolve_user_path(text):
-    """Map a typed path to a folder under REPOS_ROOT.
+def _norm(path):
+    return (path or "").strip().strip('"').strip("'").replace("\\", "/").rstrip("/")
 
-    Accepts a path relative to REPOS_ROOT, a container path (/repos/...), or a host path
-    inside REPOS_HOST_DIR (e.g. C:/Users/me/Code/proj). Returns (rel, abs_path) or (None, error).
+
+def _load_roots():
+    """Folders the GUI may browse: REPOS_ROOT plus EXTRA_ROOTS ("<host path>=<container path>;...")."""
+    roots = [{"host": _norm(REPOS_HOST_DIR), "path": REPOS_ROOT.rstrip("/") or "/"}]
+    for item in os.environ.get("EXTRA_ROOTS", "").split(";"):
+        host, sep, path = item.strip().rpartition("=")
+        if sep and path.startswith("/"):
+            roots.append({"host": _norm(host), "path": path.rstrip("/")})
+    for r in roots:
+        if r["host"] in ("", ".", "./repos"):
+            r["host"] = ""
+        if re.fullmatch(r"[A-Za-z]:", r["host"]):  # bare drive letter
+            r["host"] = r["host"].upper() + "/"
+        r["label"] = r["host"] or r["path"]
+    return roots
+
+
+ROOTS = _load_roots()
+
+
+def _under(t, prefix):
+    """Remainder of t below prefix (case-insensitive for host paths), or None."""
+    pre = prefix.rstrip("/")
+    tl, pl = t.lower(), pre.lower()
+    if tl == pl:
+        return ""
+    if tl.startswith(pl + "/"):
+        return t[len(pre) + 1 :]
+    return None
+
+
+def _safe_in(root, rel):
+    base = os.path.realpath(root["path"])
+    p = os.path.realpath(os.path.join(base, rel))
+    if p != base and not p.startswith(base + os.sep):
+        return None
+    return p if os.path.isdir(p) else None
+
+
+def _display(root, p):
+    rel = os.path.relpath(p, os.path.realpath(root["path"])).replace("\\", "/")
+    rel = "" if rel == "." else rel
+    if not rel:
+        return root["label"]
+    return (root["label"].rstrip("/") + "/" + rel) if root["label"] != "/" else "/" + rel
+
+
+def resolve_user_path(text):
+    """Map a typed path to a mounted folder.
+
+    Accepts a host path inside a shared folder (e.g. C:/Users/me/Code/proj or //server/share/x),
+    a container path (/repos/..., /host/c/...), or a path relative to REPOS_ROOT.
+    Returns (root, abs_path) or (None, error message).
     """
-    t = (text or "").strip().strip('"').strip("'").replace("\\", "/").rstrip("/")
+    t = _norm(text)
     if not t:
         return None, "empty path"
-    root = REPOS_ROOT.rstrip("/")
-    host = REPOS_HOST_DIR.replace("\\", "/").rstrip("/")
-    if t == root or t.startswith(root + "/"):
-        rel = t[len(root) :].lstrip("/")
-    elif host and (t.lower() == host.lower() or t.lower().startswith(host.lower() + "/")):
-        rel = t[len(host) :].lstrip("/")
+    hits = []
+    for r in ROOTS:
+        for prefix in (r["host"], r["path"]):
+            rest = _under(t, prefix) if prefix else None
+            if rest is not None:
+                hits.append((len(prefix), r, rest))
+    if hits:
+        _, root, rel = max(hits, key=lambda h: h[0])
+    elif t.startswith("//"):
+        return None, (
+            f"{text}: this network share is not mounted. Use Upload folder, "
+            "or mount the share (see docker-compose.share.example.yml)."
+        )
     elif re.match(r"^[A-Za-z]:/|^/", t):
-        where = host or root
-        return None, f"{text} is outside the shared folder {where}. Change REPOS_DIR in .env to widen it."
+        shared = ", ".join(r["label"] for r in ROOTS)
+        return None, f"{text} is outside the shared folders ({shared}). Add it with EXTRA_ROOTS (see README)."
     else:
-        rel = t
-    p = safe_local_path(rel)
+        root, rel = ROOTS[0], t
+    p = _safe_in(root, rel)
     if not p:
-        return None, f"{text}: folder not found under {host or root}"
-    rel = os.path.relpath(p, os.path.realpath(REPOS_ROOT)).replace("\\", "/")
-    return (os.path.basename(host or root) if rel == "." else rel), p
+        return None, f"{text}: folder not found"
+    return root, p
+
+
+def path_name(root, p):
+    """Short name for a scanned folder: relative to REPOS_ROOT, else its host path."""
+    if root is ROOTS[0]:
+        rel = os.path.relpath(p, os.path.realpath(root["path"])).replace("\\", "/")
+        return os.path.basename(root["label"].rstrip("/")) if rel == "." else rel
+    return _display(root, p)
 
 
 def list_reports():
@@ -184,6 +249,10 @@ def _run_job(job, job_id, targets, opts, out_dir, raw_dir, clone_root, log):
             job["error"] = str(e)
         finally:
             shutil.rmtree(clone_root, ignore_errors=True)  # legacy temp clones
+            for t in targets:
+                if t.get("cleanup"):
+                    shutil.rmtree(t["cleanup"], ignore_errors=True)
+                    UPLOADS.pop(os.path.basename(t["cleanup"]), None)
 
         log("Enriching with NVD / CVE.org / CISA KEV / DISA STIG data ...")
         all_cves = [
@@ -244,6 +313,7 @@ def index():
         repos=find_repos(),
         repos_root=REPOS_ROOT,
         repos_host=REPOS_HOST_DIR,
+        roots=ROOTS,
         reports=reports[:10],
         more_reports=len(reports) if len(reports) > 10 else 0,
         tools=TOOL_VERSIONS,
@@ -267,37 +337,108 @@ def feeds_update():
 
 @app.route("/api/browse")
 def browse_api():
-    """Subfolders of a folder under REPOS_ROOT, for the folder picker."""
-    rel = request.args.get("path", "")
-    if rel:
-        r, p = resolve_user_path(rel)
-        if not r:
-            return jsonify({"error": p}), 400
-        rel = os.path.relpath(p, os.path.realpath(REPOS_ROOT)).replace("\\", "/")
-        rel = "" if rel == "." else rel
-    else:
-        p = os.path.realpath(REPOS_ROOT)
-        if not os.path.isdir(p):
-            return jsonify({"error": f"{REPOS_ROOT} is not mounted"}), 400
+    """Subfolders of a mounted folder, for the folder picker. No path = list of shared roots."""
+    text = request.args.get("path", "")
+    if not text:
+        tops = []
+        for r in ROOTS:
+            ok = os.path.isdir(r["path"])
+            tops.append(
+                {"name": r["label"], "path": r["label"], "git": False, "root": True, "missing": not ok}
+            )
+        return jsonify({"path": "", "display": "Shared folders", "parent": None, "git": False, "dirs": tops})
+    root, p = resolve_user_path(text)
+    if not root:
+        return jsonify({"error": p}), 400
+    here = _display(root, p)
     dirs = []
     try:
         for e in sorted(os.scandir(p), key=lambda e: e.name.lower()):
-            if e.is_dir() and not e.name.startswith(".") and e.name not in SKIP_DIRS:
-                sub = f"{rel}/{e.name}" if rel else e.name
-                dirs.append({"name": e.name, "rel": sub, "git": os.path.exists(os.path.join(e.path, ".git"))})
+            try:
+                if not e.is_dir() or e.name.startswith((".", "$")) or e.name in SKIP_DIRS:
+                    continue
+                git = os.path.exists(os.path.join(e.path, ".git"))
+            except OSError:
+                continue
+            dirs.append({"name": e.name, "path": here.rstrip("/") + "/" + e.name, "git": git})
     except OSError as e:
-        return jsonify({"error": str(e)}), 400
-    host = REPOS_HOST_DIR.replace("\\", "/").rstrip("/")
+        return jsonify({"error": f"Cannot open {here}: {e.strerror or e}"}), 400
+    at_top = os.path.realpath(p) == os.path.realpath(root["path"])
     return jsonify(
         {
-            "rel": rel,
-            "parent": None if not rel else (rel.rsplit("/", 1)[0] if "/" in rel else ""),
+            "path": here,
+            "display": here,
+            "parent": "" if at_top else here.rsplit("/", 1)[0] or "/",
             "git": os.path.exists(os.path.join(p, ".git")),
-            "display": (host or REPOS_ROOT) + ("/" + rel if rel else ""),
-            "root": host or REPOS_ROOT,
             "dirs": dirs,
         }
     )
+
+
+# ---- folder upload (for folders on drives or network shares the container cannot see)
+UPLOAD_DIR = os.path.join(WORK_DIR, "uploads")
+UPLOAD_MAX = int(os.environ.get("UPLOAD_MAX_MB", "4096")) * 1024 * 1024
+UPLOADS = {}  # id -> bytes received
+app.config["MAX_CONTENT_LENGTH"] = 256 * 1024 * 1024  # per request; the browser sends batches
+
+
+def upload_dir(uid):
+    if not re.fullmatch(r"[0-9a-f]{16}", uid or ""):
+        return None
+    d = os.path.join(UPLOAD_DIR, uid)
+    return d if os.path.isdir(d) else None
+
+
+def purge_uploads(max_age=86400):
+    if os.path.isdir(UPLOAD_DIR):
+        now = datetime.now().timestamp()
+        for e in os.scandir(UPLOAD_DIR):
+            if now - e.stat().st_mtime > max_age:
+                shutil.rmtree(e.path, ignore_errors=True)
+
+
+@app.post("/api/upload/start")
+def upload_start():
+    _json_body()
+    purge_uploads()
+    uid = uuid.uuid4().hex[:16]
+    os.makedirs(os.path.join(UPLOAD_DIR, uid))
+    UPLOADS[uid] = 0
+    return jsonify({"id": uid})
+
+
+@app.post("/api/upload/<uid>")
+def upload_files(uid):
+    d = upload_dir(uid)
+    if not d or uid not in UPLOADS:
+        return jsonify({"error": "unknown upload"}), 404
+    saved = 0
+    for f in request.files.getlist("files"):
+        parts = (f.filename or "").replace("\\", "/").split("/")
+        if not parts or any(x in ("", ".", "..") or ":" in x or "\0" in x for x in parts):
+            continue
+        dest = os.path.join(d, *parts)
+        if not os.path.realpath(dest).startswith(os.path.realpath(d) + os.sep):
+            continue
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        f.save(dest)
+        UPLOADS[uid] += os.path.getsize(dest)
+        if UPLOADS[uid] > UPLOAD_MAX:
+            shutil.rmtree(d, ignore_errors=True)
+            UPLOADS.pop(uid, None)
+            return jsonify({"error": f"Folder is larger than {UPLOAD_MAX // 1048576} MB"}), 413
+        saved += 1
+    return jsonify({"saved": saved, "bytes": UPLOADS[uid]})
+
+
+@app.post("/api/upload/<uid>/delete")
+def upload_delete(uid):
+    _json_body()
+    d = upload_dir(uid)
+    if d:
+        shutil.rmtree(d, ignore_errors=True)
+    UPLOADS.pop(uid, None)
+    return jsonify({"ok": True})
 
 
 def _json_body():
@@ -387,10 +528,15 @@ def start_scan():
             add({"kind": "local", "name": rel, "path": p})
     for line in (request.form.get("paths") or "").splitlines():
         if line.strip():
-            rel, p = resolve_user_path(line)
-            if not rel:
+            root, p = resolve_user_path(line)
+            if not root:
                 abort(400, p)
-            add({"kind": "local", "name": rel, "path": p})
+            add({"kind": "local", "name": path_name(root, p), "path": p})
+    for uid in request.form.getlist("upload"):
+        d = upload_dir(uid)
+        tops = [e for e in os.scandir(d) if e.is_dir()] if d else []
+        if len(tops) == 1:
+            add({"kind": "local", "name": tops[0].name + " (uploaded)", "path": tops[0].path, "cleanup": d})
     for line in (request.form.get("urls") or "").splitlines():
         url = line.strip()
         if not url:
