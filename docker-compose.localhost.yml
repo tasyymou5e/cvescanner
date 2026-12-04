@@ -1,0 +1,6 @@
+# Adds http://localhost:<PORT> when BIND_ADDR is one specific network address.
+# start.ps1 adds this file to COMPOSE_FILE in .env for you; not needed for 127.0.0.1 or 0.0.0.0.
+services:
+  cvescanner:
+    ports:
+      - "127.0.0.1:${PORT:-8080}:8080"

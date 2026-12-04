@@ -14,6 +14,23 @@ One Docker container with a web GUI that runs:
 Reports (HTML + JSON) are kept in the `cvescanner_reports` volume and listed on the home page;
 each has **Export PDF** (A4 landscape, every finding expanded with its full CVE record; built on first request and cached) and **Download HTML** for a self-contained file.
 
+### Opening it from other PCs (sign-in)
+
+By default the scanner only answers on http://localhost:8080. Run `.\start.ps1` to choose where it can be opened from:
+
+- **This PC only:** `http://localhost:8080`, no sign-in needed.
+- **All addresses:** localhost plus every address this PC has on its network (adapters with a default gateway).
+- **One address:** localhost plus one address you pick, e.g. `192.168.10.200`.
+
+Or skip the menu: `.\start.ps1 -Listen localhost`, `-Listen all`, or `-Listen 192.168.10.200` (add `-Build` to rebuild).
+The script saves the choice in `.env` (`BIND_ADDR`, `COMPOSE_FILE`, `PUBLISHED_URLS`), so a later `docker compose up -d`
+keeps it, then prints the addresses, which also appear at the top of the home page.
+
+Anything other than _This PC only_ requires a sign-in. If `SCANNER_PASSWORD` is not set, `start.ps1` generates one,
+saves it in `.env` and shows it once; the user name is `SCANNER_USER` (default `admin`). With no password the scanner refuses
+to serve pages on the network. Sessions last `SESSION_HOURS` (default 12); failed sign-ins are slowed to about 30 a minute.
+The containers run inside Docker Desktop's VM, so they cannot get their own DHCP address; they use this PC's addresses.
+
 ### Choosing local folders
 
 - Tick folders in the list, type a full path (e.g. `C:\Projects\api` or `//server/share/repo`) and press **Add**, or click

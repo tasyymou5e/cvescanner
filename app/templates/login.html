@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sign in &middot; CVE &amp; Secrets Scanner</title>
+{% include "_style.html" %}</head>
+<body>
+<header><h1><span class="brand">CVE &amp; Secrets Scanner</span></h1></header>
+<main>
+<div class="card" style="max-width:380px;margin:48px auto">
+{% if setup %}
+  <h2>Sign-in not set up</h2>
+  <p>The scanner is published on the network (<code>BIND_ADDR</code> is not 127.0.0.1) but no password is set,
+    so it will not serve any pages.</p>
+  <p>Set <code>SCANNER_PASSWORD</code> (and optionally <code>SCANNER_USER</code>) in <code>.env</code>, then run
+    <code>docker compose up -d</code>.</p>
+{% else %}
+  <h2>Sign in</h2>
+  <form method="post" action="/login" class="loginform">
+    <input type="hidden" name="next" value="{{ next }}">
+    <label>User name<br><input name="user" style="width:100%;box-sizing:border-box" value="{{ user }}" autocomplete="username" required {{ "" if user else "autofocus" }}></label>
+    <label>Password<br><input type="password" style="width:100%;box-sizing:border-box" name="password" autocomplete="current-password" required {{ "autofocus" if user }}></label>
+    {% if error %}<p class="bad" style="margin:0">{{ error }}</p>{% endif %}
+    <button type="submit">Sign in</button>
+  </form>
+{% endif %}
+</div>
+</main>
+</body></html>

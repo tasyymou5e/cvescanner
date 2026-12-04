@@ -10,4 +10,7 @@
   </nav>
   <span class="sp"></span>
   {{ nav_extra|default("") }}
+  {% if auth_on and auth_user %}
+  <form method="post" action="/logout" class="signout"><span class="muted">{{ auth_user }}</span> <button type="submit" class="secondary">Sign out</button></form>
+  {% endif %}
 </header>

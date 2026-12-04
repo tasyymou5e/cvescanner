@@ -5,6 +5,8 @@
 <body>
 {% set active = "home" %}{% include "_nav.html" %}
 <main>
+{% if published_urls %}<p class="muted" style="margin:0 0 12px">Open the scanner at:
+  {% for u in published_urls %}<a href="{{ u }}"><code>{{ u }}</code></a>{{ "," if not loop.last }} {% endfor %}</p>{% endif %}
 <form method="post" action="/scan" id="scan">
 <div class="grid">
   <div class="card">

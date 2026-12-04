@@ -11,6 +11,7 @@ from datetime import datetime
 
 from flask import Flask, abort, jsonify, redirect, render_template, request, send_from_directory, url_for
 
+import auth
 import feeds
 import gitrepos
 import scanner
@@ -24,9 +25,16 @@ MAX_DEPTH = int(os.environ.get("REPO_SEARCH_DEPTH", "3"))
 SKIP_DIRS = {"node_modules", ".git", "vendor", ".venv", "venv", "__pycache__", "dist", "build", "target"}
 
 app = Flask(__name__)
+auth.init_app(app, os.environ.get("DATA_DIR", "/data"))
 JOBS = {}
 LOCK = threading.Lock()
 SCAN_SEMAPHORE = threading.Semaphore(1)  # one scan job at a time
+PUBLISHED_URLS = [u for u in os.environ.get("PUBLISHED_URLS", "").split() if u.startswith("http")]
+
+
+@app.context_processor
+def _published_urls():
+    return {"published_urls": PUBLISHED_URLS}
 
 
 def tool_versions():
