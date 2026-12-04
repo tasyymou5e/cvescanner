@@ -1,3 +1,10 @@
+<script>
+(function(){var t=null;try{t=localStorage.getItem('theme')}catch(e){}
+if(t!=='dark'&&t!=='light')t=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';
+document.documentElement.dataset.theme=t})();
+function toggleTheme(){var t=document.documentElement.dataset.theme==='dark'?'light':'dark';
+document.documentElement.dataset.theme=t;try{localStorage.setItem('theme',t)}catch(e){}}
+</script>
 <style>
 :root{--bg:#f6f7f9;--card:#fff;--line:#e3e6ea;--text:#1d2329;--muted:#5f6b76;--accent:#2457d6;
 --crit:#b42318;--high:#d9480f;--mod:#b7791f;--low:#2457d6;--unk:#6b7280;--ok:#1a7f4b}
@@ -72,4 +79,29 @@ form.signout{margin:0 0 0 12px;display:flex;gap:8px;align-items:center}form.sign
 .self .repolist label .danger{margin-left:auto}
 .upl{display:flex;gap:10px;align-items:center;padding:4px 0;font-size:13px}.upl .danger{margin-left:auto}
 button:disabled{opacity:.55;cursor:default}.br-row .linkbtn{margin-left:auto}
+.themebtn{background:none;border:1px solid #374151;color:#cbd5e1;padding:3px 9px;margin-left:12px;font-size:15px;line-height:1.2;font-weight:400}
+.themebtn:hover{background:#1f2937;color:#fff}
+.themebtn::before{content:"³E"}:where(html[data-theme=dark]) .themebtn::before{content:"°0"}
+/* Dark theme: screen only, so printing and the PDF stay light */
+@media screen{
+html[data-theme=dark]{color-scheme:dark;--bg:#0d1117;--card:#161b22;--line:#30363d;--text:#e6edf3;--muted:#9da7b3;
+  --accent:#2f6fec;--sub:#1c2330;--hover:#1f2a3a}
+:where(html[data-theme=dark]) a{color:#79a6ff}
+:where(html[data-theme=dark]) th{background:var(--sub)}
+:where(html[data-theme=dark]) details.finding{background:var(--card)}
+:where(html[data-theme=dark]) details.finding[open]>summary,:where(html[data-theme=dark]) .cverec{background:var(--sub)}
+:where(html[data-theme=dark]) .cverec{border-left-color:#4f7bea}
+:where(html[data-theme=dark]) pre.adv,:where(html[data-theme=dark]) code{background:#232b38}
+:where(html[data-theme=dark]) .linkbtn{border-color:#3d4654;color:#9dbaff}
+:where(html[data-theme=dark]) .btn.secondary,:where(html[data-theme=dark]) button.secondary,:where(html[data-theme=dark]) .tag{background:#262f3d;color:var(--text)}
+:where(html[data-theme=dark]) .tag.git{background:#12301f;color:#56d364}
+:where(html[data-theme=dark]) .repolist label:hover,:where(html[data-theme=dark]) .br-row:hover{background:var(--hover)}
+:where(html[data-theme=dark]) textarea,:where(html[data-theme=dark]) input[type=text],:where(html[data-theme=dark]) input[type=password],
+:where(html[data-theme=dark]) select{background:#0d1117;color:var(--text);border-color:var(--line)}
+:where(html[data-theme=dark]) dialog{background:var(--card);color:var(--text)}
+:where(html[data-theme=dark]) .bad,:where(html[data-theme=dark]) .st-open,:where(html[data-theme=dark]) .nofix,
+:where(html[data-theme=dark]) button.danger{color:#ff7b72}
+:where(html[data-theme=dark]) .ok,:where(html[data-theme=dark]) .fix,:where(html[data-theme=dark]) .st-naf{color:#56d364}
+:where(html[data-theme=dark]) header a.btnx,:where(html[data-theme=dark]) .topnav a.on{background:var(--accent)}
+}
 </style>
