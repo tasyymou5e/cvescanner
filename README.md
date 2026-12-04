@@ -113,18 +113,19 @@ To use a real certificate instead, mount it and set `TLS_CERT` and `TLS_KEY` to 
 
 The container keeps a local SQLite copy (volume `cvescanner_vulndata`) of:
 
-| Source                                                            | What                                                     | Download                                       | Refresh                                                     |
-| ----------------------------------------------------------------- | -------------------------------------------------------- | ---------------------------------------------- | ----------------------------------------------------------- |
-| [NVD](https://nvd.nist.gov/vuln/data-feeds) JSON 2.0 feeds        | CVSS, CWE, CISA KEV dates/actions                        | ~250 MB (full), then the small `modified` feed | daily; full re-import weekly                                |
-| [CVE.org](https://www.cve.org/downloads) CVE List V5              | record state, CNA, CISA-ADP CVSS, SSVC                   | ~650 MB                                        | weekly                                                      |
-| [DISA STIG compilation](https://www.cyber.mil/stigs/compilations) | SRG-STIG library (all benchmarks) and the ASD STIG rules | ~375 MB                                        | daily check; downloads only when a newer month is published |
+| Source                                                                           | What                                                     | Download                                       | Refresh                                                     |
+| -------------------------------------------------------------------------------- | -------------------------------------------------------- | ---------------------------------------------- | ----------------------------------------------------------- |
+| [NVD](https://nvd.nist.gov/vuln/data-feeds) JSON 2.0 feeds                       | CVSS, CWE, CISA KEV dates/actions                        | ~250 MB (full), then the small `modified` feed | daily; full re-import weekly                                |
+| [CVE.org](https://www.cve.org/downloads) CVE List V5                             | record state, CNA, CISA-ADP CVSS, SSVC                   | ~650 MB                                        | weekly                                                      |
+| [DISA STIG compilation](https://www.cyber.mil/stigs/compilations)                | SRG-STIG library (all benchmarks) and the ASD STIG rules | ~375 MB                                        | daily check; downloads only when a newer month is published |
+| [CISA KEV](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) catalog | actively exploited CVEs, ransomware use, due dates       | ~1 MB                                          | every 6 hours (`KEV_UPDATE_HOURS`)                          |
 
 The first start downloads everything in the background (a few minutes). Use the **Vulnerability data**
 card on the home page for status, **Update now** or **Force full re-download**.
 Settings in `.env`: `FEED_UPDATE_HOURS` (0 = manual only), `FEED_SOURCES`, and `STIG_URL` to pin a specific compilation.
 
 Each report then shows, per finding: where it is in the code (lockfile, package, version), affected
-and fixed versions, the full CVE record (description, NVD and CNA CVSS vectors, CWE, CISA KEV and SSVC),
+and fixed versions, the full CVE record (description, NVD and CNA CVSS vectors, CWE, CISA KEV with ransomware use, and SSVC),
 the advisory text and its references, plus ASD STIG checks APSC-DV-002630 (patching) and APSC-DV-003110
 (embedded credentials). `/cve?id=CVE-…` looks up any CVE in the local data.
 

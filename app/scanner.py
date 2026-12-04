@@ -249,6 +249,7 @@ def enrich(result, info, stig):
             cwe="",
             kev=None,
             kev_due=None,
+            kev_ransomware=False,
             cve_state=None,
             exploitation=None,
             automatable=None,
@@ -257,17 +258,20 @@ def enrich(result, info, stig):
         )
         for cid in ids:
             d = info.get(cid) or {}
-            n, c = d.get("nvd") or {}, d.get("cveorg") or {}
+            n, c, k = d.get("nvd") or {}, d.get("cveorg") or {}, d.get("kev") or {}
+            # The CISA KEV catalog itself comes first; NVD and CVE.org copies of it can lag behind
+            kev_added = k.get("date_added") or n.get("kev_added") or c.get("kev_added")
+            kev_due = k.get("due_date") or n.get("kev_due")
             # full CVE record for the per-finding detail section
             v["cve_records"].append(
                 {
                     "id": cid,
-                    "in_db": bool(n or c),
+                    "in_db": bool(n or c or k),
                     "state": c.get("state") or (n.get("status") and "PUBLISHED"),
                     "nvd_status": n.get("status"),
                     "cna": c.get("cna"),
                     "title": c.get("title"),
-                    "description": n.get("description") or c.get("description") or "",
+                    "description": n.get("description") or c.get("description") or k.get("description") or "",
                     "published": (n.get("published") or c.get("published") or "")[:10],
                     "modified": (n.get("modified") or c.get("updated") or "")[:10],
                     "nvd_score": n.get("cvss_score"),
@@ -279,10 +283,13 @@ def enrich(result, info, stig):
                     "cna_vector": c.get("vector"),
                     "cna_source": c.get("score_source"),
                     "cwe": [w.strip() for w in (n.get("cwe") or "").split(",") if w.strip()],
-                    "kev_added": n.get("kev_added") or c.get("kev_added"),
-                    "kev_due": n.get("kev_due"),
-                    "kev_action": n.get("kev_action"),
-                    "kev_name": n.get("kev_name"),
+                    "kev_added": kev_added,
+                    "kev_due": kev_due,
+                    "kev_action": k.get("action") or n.get("kev_action"),
+                    "kev_name": k.get("name") or n.get("kev_name"),
+                    "kev_ransomware": k.get("ransomware") == "Known",
+                    "kev_notes": k.get("notes"),
+                    "kev_product": " ".join(x for x in (k.get("vendor"), k.get("product")) if x),
                     "ssvc_exploitation": c.get("ssvc_exploitation"),
                     "ssvc_automatable": c.get("ssvc_automatable"),
                     "ssvc_impact": c.get("ssvc_impact"),
@@ -301,14 +308,21 @@ def enrich(result, info, stig):
                     nvd_vector=f"{c['score_source']}: {c['vector']}",
                 )
             v["cwe"] = v["cwe"] or n.get("cwe") or ""
-            v["kev"] = v["kev"] or n.get("kev_added") or c.get("kev_added")
-            v["kev_due"] = v["kev_due"] or n.get("kev_due")
+            v["kev"] = v["kev"] or kev_added
+            v["kev_due"] = v["kev_due"] or kev_due
+            v["kev_ransomware"] = v["kev_ransomware"] or k.get("ransomware") == "Known"
             v["cve_state"] = v["cve_state"] or c.get("state") or (n.get("status") and "PUBLISHED")
             v["exploitation"] = v["exploitation"] or c.get("ssvc_exploitation")
             v["automatable"] = v["automatable"] or c.get("ssvc_automatable")
             v["published"] = v["published"] or n.get("published") or c.get("published")
             if not v["summary"]:
-                v["summary"] = n.get("description") or c.get("title") or c.get("description") or ""
+                v["summary"] = (
+                    n.get("description")
+                    or c.get("title")
+                    or c.get("description")
+                    or k.get("description")
+                    or ""
+                )
         if v["severity"] == "UNKNOWN" and v["nvd_severity"] in SEV_ORDER:
             v["severity"] = v["nvd_severity"]
         if v["kev"]:
@@ -324,6 +338,7 @@ def enrich(result, info, stig):
         counts[f["severity"]] = counts.get(f["severity"], 0) + 1
     result["sev_counts"] = dict(sorted(counts.items(), key=lambda kv: SEV_ORDER.get(kv[0], 9)))
     result["kev_count"] = sum(1 for f in vulns if f.get("kev"))
+    result["ransomware_count"] = sum(1 for f in vulns if f.get("kev_ransomware"))
 
     checks = []
     for rule in stig:

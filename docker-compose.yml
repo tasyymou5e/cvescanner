@@ -23,7 +23,7 @@ services:
     environment:
       # Hours between feed refreshes (0 = manual only). CVE.org full list refreshes weekly.
       FEED_UPDATE_HOURS: "${FEED_UPDATE_HOURS:-24}"
-      FEED_SOURCES: "${FEED_SOURCES:-nvd,cveorg,stig}"
+      FEED_SOURCES: "${FEED_SOURCES:-nvd,cveorg,stig,kev}"
       # Pin a specific STIG compilation zip (blank = newest month found on dl.dod.cyber.mil)
       STIG_URL: "${STIG_URL:-}"
       # Same folder as REPOS_DIR, so Windows paths typed in the GUI map to /repos

@@ -4,6 +4,8 @@ Sources
   nvd    NVD CVE JSON 2.0 data feeds     https://nvd.nist.gov/vuln/data-feeds
   cveorg CVE List V5 bulk download        https://www.cve.org/downloads
   stig   DISA SRG/STIG Library Compilation https://www.cyber.mil/stigs/compilations
+  kev    CISA Known Exploited Vulnerabilities catalog
+         https://www.cisa.gov/known-exploited-vulnerabilities-catalog
 """
 
 import gzip
@@ -31,6 +33,12 @@ UA = "cvescanner/1.0 (+local vulnerability scanner)"
 NVD_BASE = "https://nvd.nist.gov/feeds/json/cve/2.0"
 CVELIST_RELEASE_API = "https://api.github.com/repos/CVEProject/cvelistV5/releases/latest"
 STIG_BASE = "https://dl.dod.cyber.mil/wp-content/uploads/stigs/zip"
+# CISA's own feed, then CISA's GitHub mirror of the same file
+KEV_URLS = [
+    os.environ.get("KEV_URL")
+    or "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json",
+    "https://raw.githubusercontent.com/cisagov/kev-data/develop/known_exploited_vulnerabilities.json",
+]
 
 # ASD STIG rules that scan results map onto: by STIG ID, with a title fallback in case IDs change
 STIG_MAP = {
@@ -72,6 +80,9 @@ def init_db():
       cve_id TEXT PRIMARY KEY, state TEXT, published TEXT, updated TEXT, cna TEXT, title TEXT,
       description TEXT, score REAL, severity TEXT, vector TEXT, score_source TEXT,
       ssvc_exploitation TEXT, ssvc_automatable TEXT, ssvc_impact TEXT, kev_added TEXT);
+    CREATE TABLE IF NOT EXISTS kev(
+      cve_id TEXT PRIMARY KEY, vendor TEXT, product TEXT, name TEXT, date_added TEXT,
+      description TEXT, action TEXT, due_date TEXT, ransomware TEXT, notes TEXT, cwes TEXT);
     CREATE TABLE IF NOT EXISTS stig_benchmarks(file TEXT PRIMARY KEY, name TEXT, version TEXT);
     CREATE TABLE IF NOT EXISTS stig_rules(
       vid TEXT PRIMARY KEY, rule_id TEXT, stig_id TEXT, severity TEXT, title TEXT, cci TEXT,
@@ -468,8 +479,66 @@ def update_stig(force=False):
     _log(f"STIG done: {len(benches)} benchmarks, ASD {bver} with {len(rules)} rules")
 
 
+# ----------------------------------------------------------- CISA KEV ----
+def update_kev(force=False):
+    """Load the CISA KEV catalog (one JSON file, about 1 MB) into the kev table."""
+    con = connect()
+    data, err = None, None
+    for url in KEV_URLS:
+        try:
+            with urllib.request.urlopen(_request(url), timeout=60) as r:
+                data = json.load(r)
+            if not isinstance(data.get("vulnerabilities"), list):
+                raise ValueError("no 'vulnerabilities' list in the file")
+            break
+        except (urllib.error.URLError, TimeoutError, ConnectionError, ValueError) as e:
+            err, data = e, None
+            _log(f"CISA KEV: {url} failed ({e})")
+    if data is None:
+        raise RuntimeError(f"Could not download the KEV catalog: {err}")
+    version = data.get("catalogVersion") or data.get("dateReleased") or ""
+    st = con.execute("SELECT version FROM feed_status WHERE source='kev'").fetchone()
+    if st and st["version"] == version and not force:
+        _log(f"CISA KEV: already at {version}")
+        _set_status(
+            con, "kev", version, con.execute("SELECT COUNT(*) FROM kev").fetchone()[0], _kev_detail(con)
+        )
+        return
+    rows = []
+    for v in data["vulnerabilities"]:
+        cid = (v.get("cveID") or "").strip()
+        if not re.fullmatch(r"CVE-\d{4}-\d+", cid):
+            continue
+        rows.append(
+            (
+                cid,
+                v.get("vendorProject"),
+                v.get("product"),
+                v.get("vulnerabilityName"),
+                v.get("dateAdded"),
+                v.get("shortDescription"),
+                v.get("requiredAction"),
+                v.get("dueDate"),
+                v.get("knownRansomwareCampaignUse"),
+                v.get("notes"),
+                ", ".join(v.get("cwes") or []),
+            )
+        )
+    with con:
+        con.execute("DELETE FROM kev")
+        con.executemany("INSERT OR REPLACE INTO kev VALUES(?,?,?,?,?,?,?,?,?,?,?)", rows)
+    _set_status(con, "kev", version, len(rows), _kev_detail(con))
+    _log(f"CISA KEV: {len(rows)} known exploited CVEs (catalog {version})")
+    con.close()
+
+
+def _kev_detail(con):
+    n = con.execute("SELECT COUNT(*) FROM kev WHERE ransomware='Known'").fetchone()[0]
+    return f"{n} used in ransomware campaigns"
+
+
 # ------------------------------------------------------------- runner ----
-UPDATERS = {"nvd": update_nvd, "cveorg": update_cveorg, "stig": update_stig}
+UPDATERS = {"nvd": update_nvd, "cveorg": update_cveorg, "stig": update_stig, "kev": update_kev}
 
 
 def run_update(sources, force=False):
@@ -506,6 +575,8 @@ def start_scheduler(hours, sources):
     interval = {
         "nvd": hours,
         "stig": hours,
+        # the KEV catalog is small and CISA adds to it several times a week
+        "kev": min(hours, float(os.environ.get("KEV_UPDATE_HOURS", "6"))),
         "cveorg": max(hours, float(os.environ.get("CVEORG_UPDATE_HOURS", "168"))),
     }
 
@@ -529,7 +600,7 @@ def start_scheduler(hours, sources):
 
 # --------------------------------------------------------------- query ----
 def lookup(cve_ids):
-    """Return {cve_id: merged NVD + CVE.org info}."""
+    """Return {cve_id: {"nvd": ..., "cveorg": ..., "kev": ...}} for the IDs found locally."""
     ids = sorted({c for c in cve_ids if c})
     if not ids or not os.path.exists(DB_PATH):
         return {}
@@ -542,6 +613,8 @@ def lookup(cve_ids):
             out.setdefault(r["cve_id"], {})["nvd"] = dict(r)
         for r in con.execute(f"SELECT * FROM cveorg WHERE cve_id IN ({q})", chunk):
             out.setdefault(r["cve_id"], {})["cveorg"] = dict(r)
+        for r in con.execute(f"SELECT * FROM kev WHERE cve_id IN ({q})", chunk):
+            out.setdefault(r["cve_id"], {})["kev"] = dict(r)
     con.close()
     return out
 

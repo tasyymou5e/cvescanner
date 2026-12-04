@@ -381,7 +381,7 @@ def reports_page():
 
 @app.post("/feeds/update")
 def feeds_update():
-    sources = [s for s in ("nvd", "cveorg", "stig") if s in request.form]
+    sources = [s for s in ("nvd", "cveorg", "stig", "kev") if s in request.form]
     if sources:
         feeds.run_update(sources, force="force" in request.form)
     return redirect(url_for("index") + "#feeds")
@@ -888,6 +888,6 @@ if __name__ == "__main__":
     feeds.init_db()
     feeds.start_scheduler(
         float(os.environ.get("FEED_UPDATE_HOURS", "24")),
-        [s.strip() for s in os.environ.get("FEED_SOURCES", "nvd,cveorg,stig").split(",") if s.strip()],
+        [s.strip() for s in os.environ.get("FEED_SOURCES", "nvd,cveorg,stig,kev").split(",") if s.strip()],
     )
     serve_forever()

@@ -78,7 +78,7 @@ table.exec-top td,table.exec-repos td{padding:3px 5px}.exec-foot{font-size:7.5pt
   <td class="nw">{% for c in (v.cve or "").split(", ") if c %}<a href="https://nvd.nist.gov/vuln/detail/{{ c }}" target="_blank" rel="noopener">{{ c }}</a>{% if v.cve_state == "REJECTED" %} <span class="tag">rejected</span>{% endif %}<br>{% endfor %}</td>
   <td title="{{ v.nvd_vector or '' }}">{% if v.nvd_score is not none %}<b>{{ v.nvd_score }}</b> <span class="muted">{{ v.nvd_severity or "" }}</span>{% else %}<span class="muted">-</span>{% endif %}</td>
   <td>{{ v.cwe }}</td>
-  <td>{% if v.kev %}<span class="kev" title="Added to CISA KEV {{ v.kev }}{% if v.kev_due %}; federal due date {{ v.kev_due }}{% endif %}">KEV {{ v.kev }}</span>{% elif v.exploitation %}<span class="muted" title="CISA SSVC exploitation">{{ v.exploitation }}</span>{% else %}<span class="muted">-</span>{% endif %}</td>
+  <td>{% if v.kev %}<span class="kev" title="Added to CISA KEV {{ v.kev }}{% if v.kev_due %}; federal due date {{ v.kev_due }}{% endif %}">KEV {{ v.kev }}</span>{% if v.kev_ransomware %} <span class="kev" title="CISA: known to be used in ransomware campaigns">ransomware</span>{% endif %}{% elif v.exploitation %}<span class="muted" title="CISA SSVC exploitation">{{ v.exploitation }}</span>{% else %}<span class="muted">-</span>{% endif %}</td>
   <td>{{ v.package }}</td><td>{{ v.version }}</td>
   <td>{% if v.fixed %}<span class="fix">{{ v.fixed|join(", ") }}</span>{% else %}<span class="nofix">none</span>{% endif %}</td>
   <td>{{ v.source }}</td><td>{{ v.summary|truncate(140) if pdf else v.summary }}</td></tr>
@@ -107,6 +107,7 @@ table.exec-top td,table.exec-repos td{padding:3px 5px}.exec-foot{font-size:7.5pt
       <div class="repo-h"><h4 style="margin:0">{{ c.id }}</h4>
         {% if c.state %}<span class="tag">{{ c.state }}</span>{% endif %}
         {% if c.kev_added %}<span class="kev">CISA KEV {{ c.kev_added }}</span>{% endif %}
+        {% if c.kev_ransomware %}<span class="kev" title="CISA: known to be used in ransomware campaigns">ransomware</span>{% endif %}
         <span class="sp"></span>
         <a href="https://www.cve.org/CVERecord?id={{ c.id }}" target="_blank" rel="noopener">CVE.org record</a> &middot;
         <a href="https://nvd.nist.gov/vuln/detail/{{ c.id }}" target="_blank" rel="noopener">NVD</a> &middot;
@@ -122,7 +123,7 @@ table.exec-top td,table.exec-repos td{padding:3px 5px}.exec-foot{font-size:7.5pt
         {% if c.cna_score is not none %}<tr><th>CNA / CISA-ADP CVSS</th><td><b>{{ c.cna_score }}</b> {{ c.cna_severity }} <code>{{ c.cna_vector }}</code> ({{ c.cna_source }})</td></tr>{% endif %}
         <tr><th>Weakness (CWE)</th><td>{% for w in c.cwe %}{% set wn = w[4:] %}{% if wn.isdigit() %}<a href="https://cwe.mitre.org/data/definitions/{{ wn }}.html" target="_blank" rel="noopener">{{ w }}</a>{% else %}{{ w }}{% endif %}{% if not loop.last %}, {% endif %}{% else %}-{% endfor %}</td></tr>
         {% if c.ssvc_exploitation %}<tr><th>CISA SSVC</th><td>Exploitation: <b>{{ c.ssvc_exploitation }}</b> &middot; Automatable: {{ c.ssvc_automatable }} &middot; Technical impact: {{ c.ssvc_impact }}</td></tr>{% endif %}
-        {% if c.kev_added %}<tr><th>CISA KEV</th><td>{{ c.kev_name or "" }}<br>Added {{ c.kev_added }}{% if c.kev_due %}, federal remediation due {{ c.kev_due }}{% endif %}{% if c.kev_action %}<br><i>{{ c.kev_action }}</i>{% endif %}</td></tr>{% endif %}
+        {% if c.kev_added %}<tr><th>CISA KEV</th><td>{{ c.kev_name or "" }}<br>Added {{ c.kev_added }}{% if c.kev_due %}, federal remediation due {{ c.kev_due }}{% endif %}{% if c.kev_action %}<br><i>{{ c.kev_action }}</i>{% endif %}{% if c.kev_product %}<br>Product: {{ c.kev_product }}{% endif %}{% if c.kev_ransomware %}<br><b class="bad">Known to be used in ransomware campaigns</b>{% endif %}{% if c.kev_notes %}<br><span class="muted">{{ c.kev_notes }}</span>{% endif %}</td></tr>{% endif %}
       </table>
       {% else %}<p class="muted">Not in the local NVD / CVE.org database yet &mdash; use the links above.</p>{% endif %}
     </div>

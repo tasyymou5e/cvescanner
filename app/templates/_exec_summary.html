@@ -45,7 +45,7 @@
   {% else %}
     The scan found <b>{{ total }}</b> known vulnerabilit{{ "y" if total == 1 else "ies" }} across <b>{{ ns.pkgs }}</b> dependenc{{ "y" if ns.pkgs == 1 else "ies" }}
     ({{ ns.sev.get("CRITICAL", 0) }} critical, {{ ns.sev.get("HIGH", 0) }} high){% if ns.kev %},
-    <b class="bad">{{ ns.kev|length }} of which {{ "is" if ns.kev|length == 1 else "are" }} actively exploited</b> according to the CISA Known Exploited Vulnerabilities catalog{% endif %}.
+    <b class="bad">{{ ns.kev|length }} of which {{ "is" if ns.kev|length == 1 else "are" }} actively exploited</b> according to the CISA Known Exploited Vulnerabilities catalog{% set rw = ns.kev|selectattr("1.kev_ransomware")|list|length %}{% if rw %}, <b class="bad">{{ rw }} known to be used in ransomware campaigns</b>{% endif %}{% endif %}.
     {% if total %}{{ ns.fixable }} ({{ (100 * ns.fixable / total)|round|int }}%) can be fixed by upgrading to a published version.{% endif %}
     {% if ns.secrets %}<b class="bad">{{ ns.secrets }} secret{{ "s" if ns.secrets != 1 }}</b> {{ "was" if ns.secrets == 1 else "were" }} found in Git history{% if ns.in_head %} ({{ ns.in_head }} still in the current code){% endif %} and must be rotated.{% endif %}
     {% if ns.stig_open %}{{ ns.stig_open }} DISA ASD STIG check{{ "s are" if ns.stig_open != 1 else " is" }} open{% if ns.stig_cat1 %}, including {{ ns.stig_cat1 }} CAT I{% endif %}.{% endif %}
