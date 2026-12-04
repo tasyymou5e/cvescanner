@@ -370,6 +370,7 @@ def index():
         feeds=feeds.feed_status(),
         feed_state=feeds.STATE,
         upload_file_max_mb=UPLOAD_FILE_MAX_MB,
+        api_token_set=api_token_set(),
     )
 
 

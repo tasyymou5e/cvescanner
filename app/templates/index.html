@@ -130,6 +130,19 @@
     <input type="text" name="id" placeholder="Look up CVE-2024-3094"><button class="secondary">Look up</button></form>
 </div>
 
+<div class="card" id="api">
+  <h2>Scan API</h2>
+  <p class="muted" style="margin-top:-6px">Start scans from scripts and CI jobs and get the results as JSON. API scans queue with the ones
+    started here and show up under Recent reports. Token: {% if api_token_set %}<span class="ok">set</span>{% else %}<span class="bad">not set</span>{% endif %}
+    (<code>SCANNER_API_TOKEN</code> in <code>.env</code>).</p>
+<pre class="log">.\scan-api.ps1 -Path {{ roots[0].label.rstrip("/") if roots else "C:/Code" }}/myrepo -FailOn high, secrets
+
+POST {{ request.host_url }}api/v1/scans   Authorization: Bearer &lt;token&gt;
+     {"path": "{{ roots[0].label.rstrip("/") if roots else "C:/Code" }}/myrepo", "wait": 600}</pre>
+  <p style="margin:10px 0 0"><a href="/api">Endpoints, examples and token setup</a> &middot;
+    <a href="/api/v1/openapi.json">OpenAPI spec</a></p>
+</div>
+
 <div class="card" id="reports">
   <h2>Recent reports</h2>
   {% include "_reports_table.html" %}
