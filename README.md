@@ -16,12 +16,12 @@ each has **Export PDF** (A4 landscape, every finding expanded with its full CVE 
 
 ### Choosing local folders
 
-- Tick folders in the list, type full paths (one per line, e.g. `C:\Projectspi` or `//server/share/repo`), or click **Browse…**.
+- Tick folders in the list, type full paths (one per line, e.g. `C:\Projects\api` or `//server/share/repo`), or click **Browse…**.
 - **Browse…** starts at _Shared folders_: `REPOS_DIR` and the whole `C:` drive, which is mounted read-only at `/host/drive`.
   Set `HOST_DRIVE` in `.env` to share a different drive or folder instead.
 - **Network shares and other drives:** copy `docker-compose.share.example.yml` to `docker-compose.override.yml`, set
   `NET_SHARE`, `NET_USER`, `NET_PASSWORD` and `EXTRA_ROOTS` in `.env`, then `docker compose up -d`. The share is mounted
-  read-only over SMB and shows up in Browse; typed `\server\share\...` paths map to it.
+  read-only over SMB and shows up in Browse; typed `\\server\share\...` paths map to it.
 - **Upload a folder…** works for any folder Windows can open (other drives, mapped drives, UNC shares) with no setup: the
   browser copies it into the container for that scan only and it is deleted afterwards. Dependency and build folders
   (`node_modules`, `venv`, `dist`, ...) are skipped; `.git` is kept so history is still scanned for secrets. Limit `UPLOAD_MAX_MB`
