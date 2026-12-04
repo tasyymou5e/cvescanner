@@ -49,7 +49,7 @@ ul.refs{margin:6px 0;padding-left:18px;font-size:13px;word-break:break-all}detai
 button,.btn{background:var(--accent);color:#fff;border:0;border-radius:6px;padding:8px 16px;font:inherit;font-weight:600;cursor:pointer;text-decoration:none;display:inline-block}
 .btn.secondary,button.secondary{background:#e8ecf2;color:var(--text)}
 button.danger{background:none;color:var(--crit);padding:2px 6px;font-weight:400}
-textarea,input[type=text],input[type=password],input[type=search]{width:100%;border:1px solid var(--line);border-radius:6px;padding:7px 9px;font:inherit}
+textarea,input[type=text],input[type=password],input[type=search],input[type=date]{width:100%;border:1px solid var(--line);border-radius:6px;padding:7px 9px;font:inherit}
 .repolist{max-height:380px;overflow:auto;border:1px solid var(--line);border-radius:6px}
 .repolist label{display:flex;gap:8px;align-items:center;padding:5px 10px;border-bottom:1px solid var(--line);cursor:pointer}
 .repolist label:hover{background:#f5f8ff}
@@ -79,7 +79,8 @@ form.signout{margin:0 0 0 12px;display:flex;gap:8px;align-items:center}form.sign
 .self .repolist label .danger{margin-left:auto}
 .upl{display:flex;gap:10px;align-items:center;padding:4px 0;font-size:13px}.upl .danger{margin-left:auto}
 button:disabled{opacity:.55;cursor:default}.br-row .linkbtn{margin-left:auto}
-.repbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:-4px 0 8px}.repbar input[type=search]{width:260px;max-width:100%}.repbar select{width:auto}.repbar .muted{font-size:12px}.repbar .sp{flex:1}.repbar button{padding:4px 10px;font-size:13px}button.danger-out{color:var(--crit)}th.cb,td.cb{width:22px;padding-right:0}
+[hidden]{display:none!important}
+.repbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:-4px 0 8px}.repbar input[type=search]{width:260px;max-width:100%}.repbar select{width:auto}.repbar .muted{font-size:12px}.repbar .sp{flex:1}.repdate{display:flex;gap:4px;align-items:center;font-size:13px;color:var(--muted)}.repbar input[type=date]{width:auto;padding:5px 7px}.repbar button{padding:4px 10px;font-size:13px}button.danger-out{color:var(--crit)}th.cb,td.cb{width:22px;padding-right:0}
 .themebtn{background:none;border:1px solid #374151;color:#cbd5e1;padding:3px 9px;margin-left:12px;font-size:15px;line-height:1.2;font-weight:400}
 .themebtn:hover{background:#1f2937;color:#fff}
 .themebtn::before{content:"³E"}:where(html[data-theme=dark]) .themebtn::before{content:"°0"}
@@ -97,7 +98,7 @@ html[data-theme=dark]{color-scheme:dark;--bg:#0d1117;--card:#161b22;--line:#3036
 :where(html[data-theme=dark]) .btn.secondary,:where(html[data-theme=dark]) button.secondary,:where(html[data-theme=dark]) .tag{background:#262f3d;color:var(--text)}
 :where(html[data-theme=dark]) .tag.git{background:#12301f;color:#56d364}
 :where(html[data-theme=dark]) .repolist label:hover,:where(html[data-theme=dark]) .br-row:hover{background:var(--hover)}
-:where(html[data-theme=dark]) textarea,:where(html[data-theme=dark]) input[type=text],:where(html[data-theme=dark]) input[type=password],:where(html[data-theme=dark]) input[type=search],
+:where(html[data-theme=dark]) textarea,:where(html[data-theme=dark]) input[type=text],:where(html[data-theme=dark]) input[type=password],:where(html[data-theme=dark]) input[type=search],:where(html[data-theme=dark]) input[type=date],
 :where(html[data-theme=dark]) select{background:#0d1117;color:var(--text);border-color:var(--line)}
 :where(html[data-theme=dark]) dialog{background:var(--card);color:var(--text)}
 :where(html[data-theme=dark]) .bad,:where(html[data-theme=dark]) .st-open,:where(html[data-theme=dark]) .nofix,

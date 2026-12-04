@@ -12,6 +12,9 @@
       <option value="s">With secrets</option>
       <option value="clean">Clean (nothing found)</option>
     </select>
+    <label class="repdate">From <input type="date" id="rep-from" aria-label="Started on or after" onchange="repFilter()"></label>
+    <label class="repdate">To <input type="date" id="rep-to" aria-label="Started on or before" onchange="repFilter()"></label>
+    <button type="button" class="linkbtn" id="rep-clear" hidden onclick="repClear()">Clear filters</button>
     <span class="muted" id="rep-shown"></span>
     {% endif %}
     <span class="sp"></span>
@@ -22,7 +25,7 @@
   </div>
   <table><tr><th class="cb"><input type="checkbox" id="rep-all" title="Select all" aria-label="Select all reports" onchange="repAll(this.checked)"></th><th>Started</th><th>Targets</th><th>Vulns</th><th>Crit/High</th><th>Secrets</th><th></th></tr>
   {% for r in reports %}
-  <tr class="reprow" data-q="{{ (r.started|replace('T',' ')) ~ ' ' ~ r.targets|join(' ') ~ ' ' ~ r.id }}" data-v="{{ r.vulns or 0 }}" data-ch="{{ r.critical_high or 0 }}" data-s="{{ r.secrets or 0 }}">
+  <tr class="reprow" data-q="{{ (r.started|replace('T',' ')) ~ ' ' ~ r.targets|join(' ') ~ ' ' ~ r.id }}" data-d="{{ (r.started or '')[:10] }}" data-v="{{ r.vulns or 0 }}" data-ch="{{ r.critical_high or 0 }}" data-s="{{ r.secrets or 0 }}">
       <td class="cb"><input type="checkbox" name="ids" value="{{ r.id }}" aria-label="Select report {{ r.id }}" onchange="repCount()"></td>
       <td>{{ r.started|replace("T"," ") }}</td>
       <td>{{ r.targets|join(", ")|truncate(90) }}</td>
@@ -43,7 +46,8 @@
   function repRows(){return [...document.querySelectorAll('#repform tr.reprow')].filter(r=>!r.hidden)}
   function repBoxes(){return repRows().map(r=>r.querySelector('input[name=ids]'))}
   function repSel(){return repBoxes().filter(c=>c.checked)}
-  function repFiltered(){const q=document.getElementById('rep-q'),k=document.getElementById('rep-kind');return !!(q&&(q.value.trim()||k.value))}
+  function repFiltered(){const q=document.getElementById('rep-q'),k=document.getElementById('rep-kind');return !!(q&&(q.value.trim()||k.value||document.getElementById('rep-from').value||document.getElementById('rep-to').value))}
+  function repClear(){['rep-q','rep-kind','rep-from','rep-to'].forEach(id=>document.getElementById(id).value='');repFilter()}
   function repAll(on){repBoxes().forEach(c=>c.checked=on);repCount()}
   function repCount(){const n=repSel().length,all=repBoxes().length,b=document.getElementById('rep-delsel'),h=document.getElementById('rep-all'),d=document.getElementById('rep-delall');
     b.disabled=!n;b.textContent=n?'Delete selected ('+n+')':'Delete selected';h.checked=all>0&&n===all;h.indeterminate=n>0&&n<all;h.disabled=!all;
@@ -55,12 +59,15 @@
     document.getElementById('rep-delall').removeAttribute('name');return true}
   function repFilter(){
     const q=document.getElementById('rep-q').value.trim().toLowerCase().split(/\s+/).filter(Boolean),k=document.getElementById('rep-kind').value;
+    let from=document.getElementById('rep-from').value,to=document.getElementById('rep-to').value;
+    if(from&&to&&from>to)[from,to]=[to,from];
     let shown=0;
     document.querySelectorAll('#repform tr.reprow').forEach(r=>{
-      const v=+r.dataset.v,ch=+r.dataset.ch,s=+r.dataset.s,t=r.dataset.q.toLowerCase();
-      const ok=q.every(w=>t.includes(w))&&(!k||(k==='v'&&v>0)||(k==='ch'&&ch>0)||(k==='s'&&s>0)||(k==='clean'&&!v&&!s));
+      const v=+r.dataset.v,ch=+r.dataset.ch,s=+r.dataset.s,t=r.dataset.q.toLowerCase(),d=r.dataset.d;
+      const ok=q.every(w=>t.includes(w))&&(!from||d>=from)&&(!to||d<=to)&&(!k||(k==='v'&&v>0)||(k==='ch'&&ch>0)||(k==='s'&&s>0)||(k==='clean'&&!v&&!s));
       r.hidden=!ok;if(!ok)r.querySelector('input[name=ids]').checked=false;else shown++});
     document.getElementById('rep-shown').textContent=repFiltered()?shown+' of '+REP_TOTAL+' shown':'';
-    document.getElementById('rep-none').hidden=shown>0;repCount()}
+    document.getElementById('rep-none').hidden=shown>0;document.getElementById('rep-clear').hidden=!repFiltered();repCount()}
+  if(document.getElementById('rep-q'))addEventListener('pageshow',repFilter);  // browsers restore typed filters on reload
   </script>
   {% else %}<p class="muted">No scans yet.</p>{% endif %}
