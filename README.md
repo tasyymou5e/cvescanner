@@ -5,6 +5,35 @@ One Docker container with a web GUI that runs:
 - **OSV-Scanner** – dependency CVEs, with the fixed version and a per-package upgrade plan
 - **Gitleaks** – secrets anywhere in the Git commit history (redacted by default)
 
+## Install with Claude Code
+
+Needs Windows with [Docker Desktop](https://www.docker.com/products/docker-desktop/) running, Git, PowerShell 7 and
+[Claude Code](https://claude.com/claude-code). Open Claude Code in the folder you want the scanner in and paste:
+
+```text
+Clone https://github.com/tasyymou5e/cvescanner.git into a "cvescanner" folder here and install it:
+1. Check that Docker Desktop is running, and that git and PowerShell 7 (pwsh) are installed. Stop and tell me if not.
+2. Ask me which folder holds the Git repos I want to scan, and set REPOS_DIR to it in cvescanner\.env.
+3. In cvescanner, run: pwsh -File .\start.ps1 -Listen localhost -Build
+4. When it is up, check https://localhost:8443/api/v1/health answers (401 is fine: it means the API needs its token).
+Do not print SCANNER_PASSWORD or SCANNER_API_TOKEN from .env, and ask me before trusting the certificate
+(.\start.ps1 -TrustCert). Then tell me how to open the scanner and how to run .\scan-api.ps1 on a repo.
+```
+
+Or from a terminal in one line:
+
+```powershell
+claude "Clone https://github.com/tasyymou5e/cvescanner.git and install it as its README's 'Install with Claude Code' section describes"
+```
+
+Without Claude Code:
+
+```powershell
+git clone https://github.com/tasyymou5e/cvescanner.git; cd cvescanner; .\start.ps1 -Listen localhost -Build
+```
+
+`-Listen localhost` keeps it on this PC only; leave it out to choose from a menu (see below).
+
 ## Run
 
 1. Set `REPOS_DIR` in `.env` to the folder holding your repos (mounted read-only at `/repos`).
