@@ -363,6 +363,7 @@ def index():
         roots=ROOTS,
         reports=reports[:10],
         more_reports=len(reports) if len(reports) > 10 else 0,
+        total_reports=len(reports),
         tools=TOOL_VERSIONS,
         feeds=feeds.feed_status(),
         feed_state=feeds.STATE,
@@ -729,12 +730,38 @@ def report_file(job_id, fname):
     return send_from_directory(os.path.join(REPORTS_DIR, job_id), fname, as_attachment=True)
 
 
+def _delete_report(job_id):
+    if not re.fullmatch(r"[\w-]+", job_id):
+        return False
+    if JOBS.get(job_id, {}).get("status") in ("queued", "running"):
+        return False  # still being written
+    shutil.rmtree(os.path.join(REPORTS_DIR, job_id), ignore_errors=True)
+    JOBS.pop(job_id, None)
+    return True
+
+
+def _back_to_reports():
+    return redirect("/reports" if request.form.get("next") == "/reports" else url_for("index") + "#reports")
+
+
 @app.post("/report/<job_id>/delete")
 def delete_report(job_id):
-    if re.fullmatch(r"[\w-]+", job_id):
-        shutil.rmtree(os.path.join(REPORTS_DIR, job_id), ignore_errors=True)
-        JOBS.pop(job_id, None)
-    return redirect("/reports" if request.form.get("next") == "/reports" else url_for("index") + "#reports")
+    _delete_report(job_id)
+    return _back_to_reports()
+
+
+@app.post("/reports/delete")
+def delete_reports():
+    """One report (row button), the ticked ones, or all of them."""
+    if request.form.get("one"):
+        ids = [request.form["one"]]
+    elif request.form.get("all"):
+        ids = [r.get("id", "") for r in list_reports()]
+    else:
+        ids = request.form.getlist("ids")
+    for job_id in ids:
+        _delete_report(job_id)
+    return _back_to_reports()
 
 
 HTTPS = os.environ.get("HTTPS", "1").strip().lower() not in ("0", "false", "no", "off", "")

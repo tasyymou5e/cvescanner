@@ -1,7 +1,17 @@
   {% if reports %}
-  <table><tr><th>Started</th><th>Targets</th><th>Vulns</th><th>Crit/High</th><th>Secrets</th><th></th></tr>
+  {% set total = total_reports|default(reports|length) %}
+  <form method="post" action="/reports/delete" id="repform">
+  <input type="hidden" name="next" value="{{ request.path }}">
+  <div class="repbar">
+    <button type="submit" class="secondary" id="rep-delsel" disabled
+      onclick="return confirm('Delete the ' + repSel().length + ' selected report(s)? This cannot be undone.')">Delete selected</button>
+    <button type="submit" class="secondary danger-out" name="all" value="1"
+      onclick="return confirm('Delete all {{ total }} reports? This cannot be undone.')">Delete all ({{ total }})</button>
+  </div>
+  <table><tr><th class="cb"><input type="checkbox" id="rep-all" title="Select all" aria-label="Select all reports" onchange="repAll(this.checked)"></th><th>Started</th><th>Targets</th><th>Vulns</th><th>Crit/High</th><th>Secrets</th><th></th></tr>
   {% for r in reports %}
-  <tr><td>{{ r.started|replace("T"," ") }}</td>
+  <tr><td class="cb"><input type="checkbox" name="ids" value="{{ r.id }}" aria-label="Select report {{ r.id }}" onchange="repCount()"></td>
+      <td>{{ r.started|replace("T"," ") }}</td>
       <td>{{ r.targets|join(", ")|truncate(90) }}</td>
       <td>{{ r.vulns }}</td>
       <td class="{{ 'bad' if r.critical_high else 'ok' }}">{{ r.critical_high }}</td>
@@ -10,6 +20,13 @@
         <a href="/report/{{ r.id }}/report.pdf">PDF</a> &middot;
         <a href="/report/{{ r.id }}/report.html">HTML</a> &middot;
         <a href="/report/{{ r.id }}/report.json">JSON</a>
-        <form method="post" action="/report/{{ r.id }}/delete" style="display:inline" onsubmit="return confirm('Delete this report?')"><input type="hidden" name="next" value="{{ request.path }}"><button class="danger">delete</button></form></td></tr>
+        <button type="submit" class="danger" name="one" value="{{ r.id }}" onclick="return confirm('Delete this report?')">delete</button></td></tr>
   {% endfor %}</table>
+  </form>
+  <script>
+  function repSel(){return [...document.querySelectorAll('#repform input[name=ids]:checked')]}
+  function repAll(on){document.querySelectorAll('#repform input[name=ids]').forEach(c=>c.checked=on);repCount()}
+  function repCount(){const n=repSel().length,all=document.querySelectorAll('#repform input[name=ids]').length,b=document.getElementById('rep-delsel'),h=document.getElementById('rep-all');
+    b.disabled=!n;b.textContent=n?'Delete selected ('+n+')':'Delete selected';h.checked=n===all;h.indeterminate=n>0&&n<all}
+  </script>
   {% else %}<p class="muted">No scans yet.</p>{% endif %}

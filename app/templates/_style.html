@@ -79,6 +79,7 @@ form.signout{margin:0 0 0 12px;display:flex;gap:8px;align-items:center}form.sign
 .self .repolist label .danger{margin-left:auto}
 .upl{display:flex;gap:10px;align-items:center;padding:4px 0;font-size:13px}.upl .danger{margin-left:auto}
 button:disabled{opacity:.55;cursor:default}.br-row .linkbtn{margin-left:auto}
+.repbar{display:flex;gap:8px;justify-content:flex-end;margin:-4px 0 8px}.repbar button{padding:4px 10px;font-size:13px}button.danger-out{color:var(--crit)}th.cb,td.cb{width:22px;padding-right:0}
 .themebtn{background:none;border:1px solid #374151;color:#cbd5e1;padding:3px 9px;margin-left:12px;font-size:15px;line-height:1.2;font-weight:400}
 .themebtn:hover{background:#1f2937;color:#fff}
 .themebtn::before{content:"³E"}:where(html[data-theme=dark]) .themebtn::before{content:"°0"}
@@ -100,7 +101,7 @@ html[data-theme=dark]{color-scheme:dark;--bg:#0d1117;--card:#161b22;--line:#3036
 :where(html[data-theme=dark]) select{background:#0d1117;color:var(--text);border-color:var(--line)}
 :where(html[data-theme=dark]) dialog{background:var(--card);color:var(--text)}
 :where(html[data-theme=dark]) .bad,:where(html[data-theme=dark]) .st-open,:where(html[data-theme=dark]) .nofix,
-:where(html[data-theme=dark]) button.danger{color:#ff7b72}
+:where(html[data-theme=dark]) button.danger,:where(html[data-theme=dark]) button.danger-out{color:#ff7b72}
 :where(html[data-theme=dark]) .ok,:where(html[data-theme=dark]) .fix,:where(html[data-theme=dark]) .st-naf{color:#56d364}
 :where(html[data-theme=dark]) header a.btnx,:where(html[data-theme=dark]) .topnav a.on{background:var(--accent)}
 }
