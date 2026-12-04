@@ -3,14 +3,27 @@
   <form method="post" action="/reports/delete" id="repform">
   <input type="hidden" name="next" value="{{ request.path }}">
   <div class="repbar">
+    {% if report_filters %}
+    <input type="search" id="rep-q" placeholder="Filter by target, date or ID..." aria-label="Filter reports" oninput="repFilter()">
+    <select id="rep-kind" aria-label="Show reports" onchange="repFilter()">
+      <option value="">All reports</option>
+      <option value="v">With vulnerabilities</option>
+      <option value="ch">With critical / high</option>
+      <option value="s">With secrets</option>
+      <option value="clean">Clean (nothing found)</option>
+    </select>
+    <span class="muted" id="rep-shown"></span>
+    {% endif %}
+    <span class="sp"></span>
     <button type="submit" class="secondary" id="rep-delsel" disabled
       onclick="return confirm('Delete the ' + repSel().length + ' selected report(s)? This cannot be undone.')">Delete selected</button>
-    <button type="submit" class="secondary danger-out" name="all" value="1"
-      onclick="return confirm('Delete all {{ total }} reports? This cannot be undone.')">Delete all ({{ total }})</button>
+    <button type="submit" class="secondary danger-out" id="rep-delall" name="all" value="1"
+      onclick="return repDelAll()">Delete all ({{ total }})</button>
   </div>
   <table><tr><th class="cb"><input type="checkbox" id="rep-all" title="Select all" aria-label="Select all reports" onchange="repAll(this.checked)"></th><th>Started</th><th>Targets</th><th>Vulns</th><th>Crit/High</th><th>Secrets</th><th></th></tr>
   {% for r in reports %}
-  <tr><td class="cb"><input type="checkbox" name="ids" value="{{ r.id }}" aria-label="Select report {{ r.id }}" onchange="repCount()"></td>
+  <tr class="reprow" data-q="{{ (r.started|replace('T',' ')) ~ ' ' ~ r.targets|join(' ') ~ ' ' ~ r.id }}" data-v="{{ r.vulns or 0 }}" data-ch="{{ r.critical_high or 0 }}" data-s="{{ r.secrets or 0 }}">
+      <td class="cb"><input type="checkbox" name="ids" value="{{ r.id }}" aria-label="Select report {{ r.id }}" onchange="repCount()"></td>
       <td>{{ r.started|replace("T"," ") }}</td>
       <td>{{ r.targets|join(", ")|truncate(90) }}</td>
       <td>{{ r.vulns }}</td>
@@ -22,11 +35,32 @@
         <a href="/report/{{ r.id }}/report.json">JSON</a>
         <button type="submit" class="danger" name="one" value="{{ r.id }}" onclick="return confirm('Delete this report?')">delete</button></td></tr>
   {% endfor %}</table>
+  <p class="muted" id="rep-none" hidden>No reports match the filter.</p>
   </form>
   <script>
-  function repSel(){return [...document.querySelectorAll('#repform input[name=ids]:checked')]}
-  function repAll(on){document.querySelectorAll('#repform input[name=ids]').forEach(c=>c.checked=on);repCount()}
-  function repCount(){const n=repSel().length,all=document.querySelectorAll('#repform input[name=ids]').length,b=document.getElementById('rep-delsel'),h=document.getElementById('rep-all');
-    b.disabled=!n;b.textContent=n?'Delete selected ('+n+')':'Delete selected';h.checked=n===all;h.indeterminate=n>0&&n<all}
+  // Only rows the filter shows can be selected, so a delete never touches a report you cannot see
+  const REP_TOTAL={{ total }};
+  function repRows(){return [...document.querySelectorAll('#repform tr.reprow')].filter(r=>!r.hidden)}
+  function repBoxes(){return repRows().map(r=>r.querySelector('input[name=ids]'))}
+  function repSel(){return repBoxes().filter(c=>c.checked)}
+  function repFiltered(){const q=document.getElementById('rep-q'),k=document.getElementById('rep-kind');return !!(q&&(q.value.trim()||k.value))}
+  function repAll(on){repBoxes().forEach(c=>c.checked=on);repCount()}
+  function repCount(){const n=repSel().length,all=repBoxes().length,b=document.getElementById('rep-delsel'),h=document.getElementById('rep-all'),d=document.getElementById('rep-delall');
+    b.disabled=!n;b.textContent=n?'Delete selected ('+n+')':'Delete selected';h.checked=all>0&&n===all;h.indeterminate=n>0&&n<all;h.disabled=!all;
+    const f=repFiltered();d.textContent=f?'Delete all shown ('+all+')':'Delete all ('+REP_TOTAL+')';d.disabled=f&&!all}
+  function repDelAll(){
+    if(!repFiltered())return confirm('Delete all '+REP_TOTAL+' reports? This cannot be undone.');
+    const boxes=repBoxes();if(!confirm('Delete the '+boxes.length+' report(s) shown by the filter? This cannot be undone.'))return false;
+    document.querySelectorAll('#repform input[name=ids]').forEach(c=>c.checked=false);boxes.forEach(c=>c.checked=true);
+    document.getElementById('rep-delall').removeAttribute('name');return true}
+  function repFilter(){
+    const q=document.getElementById('rep-q').value.trim().toLowerCase().split(/\s+/).filter(Boolean),k=document.getElementById('rep-kind').value;
+    let shown=0;
+    document.querySelectorAll('#repform tr.reprow').forEach(r=>{
+      const v=+r.dataset.v,ch=+r.dataset.ch,s=+r.dataset.s,t=r.dataset.q.toLowerCase();
+      const ok=q.every(w=>t.includes(w))&&(!k||(k==='v'&&v>0)||(k==='ch'&&ch>0)||(k==='s'&&s>0)||(k==='clean'&&!v&&!s));
+      r.hidden=!ok;if(!ok)r.querySelector('input[name=ids]').checked=false;else shown++});
+    document.getElementById('rep-shown').textContent=repFiltered()?shown+' of '+REP_TOTAL+' shown':'';
+    document.getElementById('rep-none').hidden=shown>0;repCount()}
   </script>
   {% else %}<p class="muted">No scans yet.</p>{% endif %}

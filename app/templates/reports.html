@@ -7,7 +7,7 @@
 <main>
 <div class="card">
   <div class="repo-h"><h2>Reports ({{ reports|length }})</h2><span class="sp"></span><a href="/#scan">+ New scan</a></div>
-  {% include "_reports_table.html" %}
+  {% set report_filters = true %}{% include "_reports_table.html" %}
 </div>
 </main>
 </body></html>
