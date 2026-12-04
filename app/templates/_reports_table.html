@@ -1,0 +1,15 @@
+  {% if reports %}
+  <table><tr><th>Started</th><th>Targets</th><th>Vulns</th><th>Crit/High</th><th>Secrets</th><th></th></tr>
+  {% for r in reports %}
+  <tr><td>{{ r.started|replace("T"," ") }}</td>
+      <td>{{ r.targets|join(", ")|truncate(90) }}</td>
+      <td>{{ r.vulns }}</td>
+      <td class="{{ 'bad' if r.critical_high else 'ok' }}">{{ r.critical_high }}</td>
+      <td class="{{ 'bad' if r.secrets else 'ok' }}">{{ r.secrets }}</td>
+      <td style="white-space:nowrap"><a href="/report/{{ r.id }}">View</a> &middot;
+        <a href="/report/{{ r.id }}/report.pdf">PDF</a> &middot;
+        <a href="/report/{{ r.id }}/report.html">HTML</a> &middot;
+        <a href="/report/{{ r.id }}/report.json">JSON</a>
+        <form method="post" action="/report/{{ r.id }}/delete" style="display:inline" onsubmit="return confirm('Delete this report?')"><input type="hidden" name="next" value="{{ request.path }}"><button class="danger">delete</button></form></td></tr>
+  {% endfor %}</table>
+  {% else %}<p class="muted">No scans yet.</p>{% endif %}

@@ -1,0 +1,4 @@
+flask==3.1.*
+waitress==3.0.*
+ijson==3.*
+weasyprint>=65,<70

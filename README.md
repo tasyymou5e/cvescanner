@@ -1,0 +1,64 @@
+# CVE & Secrets Scanner
+
+One Docker container with a web GUI that runs:
+
+- **OSV-Scanner** – dependency CVEs, with the fixed version and a per-package upgrade plan
+- **Gitleaks** – secrets anywhere in the Git commit history (redacted by default)
+
+## Run
+
+1. Set `REPOS_DIR` in `.env` to the folder holding your repos (mounted read-only at `/repos`).
+2. `docker compose up -d --build`
+3. Open http://localhost:8080, tick local repos and/or paste https Git URLs, click **Scan selected**.
+
+Reports (HTML + JSON) are kept in the `cvescanner_reports` volume and listed on the home page;
+each has **Export PDF** (A4 landscape, every finding expanded with its full CVE record; built on first request and cached) and **Download HTML** for a self-contained file.
+
+### Choosing local folders
+
+Tick folders in the list, type paths (one per line) or click **Browse…** to pick any folder inside `REPOS_DIR`.
+Full Windows paths such as `C:/Users/me/Code/project` work as long as they are inside `REPOS_DIR`;
+the container cannot see anything outside it, so widen `REPOS_DIR` in `.env` if needed.
+
+### Remote repositories
+
+- **Sign in to a Git host** (GitHub, GitHub Enterprise, GitLab, Gitea/Forgejo, or any https host) with your username and a
+  personal access token. The token is checked against the host's API, then your repositories are listed to tick for scanning.
+  Tokens stay in memory unless you tick **Remember**, which saves them to `git-accounts.json` (mode 0600) in the
+  `cvescanner_vulndata` volume. Sign out removes them.
+- Repos are cloned once into a cache (`/data/mirrors`). Each later scan runs `git fetch` and resets to the remote's default
+  branch, so scans are always on the latest commit; the report shows branch, commit and how many new commits arrived.
+  **Fetch updates now** refreshes every cached clone; the × deletes one.
+- **Add by URL** still accepts https URLs and a one-off token. A signed-in account is used automatically for matching hosts.
+  Tokens are passed to git as a per-command header and never written into `.git/config` or reports.
+
+## Vulnerability data feeds
+
+The container keeps a local SQLite copy (volume `cvescanner_vulndata`) of:
+
+| Source                                                            | What                                                     | Download                                       | Refresh                                                     |
+| ----------------------------------------------------------------- | -------------------------------------------------------- | ---------------------------------------------- | ----------------------------------------------------------- |
+| [NVD](https://nvd.nist.gov/vuln/data-feeds) JSON 2.0 feeds        | CVSS, CWE, CISA KEV dates/actions                        | ~250 MB (full), then the small `modified` feed | daily; full re-import weekly                                |
+| [CVE.org](https://www.cve.org/downloads) CVE List V5              | record state, CNA, CISA-ADP CVSS, SSVC                   | ~650 MB                                        | weekly                                                      |
+| [DISA STIG compilation](https://www.cyber.mil/stigs/compilations) | SRG-STIG library (all benchmarks) and the ASD STIG rules | ~375 MB                                        | daily check; downloads only when a newer month is published |
+
+The first start downloads everything in the background (a few minutes). Use the **Vulnerability data**
+card on the home page for status, **Update now** or **Force full re-download**.
+Settings in `.env`: `FEED_UPDATE_HOURS` (0 = manual only), `FEED_SOURCES`, and `STIG_URL` to pin a specific compilation.
+
+Each report then shows, per finding: where it is in the code (lockfile, package, version), affected
+and fixed versions, the full CVE record (description, NVD and CNA CVSS vectors, CWE, CISA KEV and SSVC),
+the advisory text and its references, plus ASD STIG checks APSC-DV-002630 (patching) and APSC-DV-003110
+(embedded credentials). `/cve?id=CVE-…` looks up any CVE in the local data.
+
+## CLI (no Docker)
+
+`cvescan.ps1` does the same from PowerShell on Windows: `.\cvescan.ps1 -Install`, then `.\cvescan.ps1 -Path C:\src\repo -Open`.
+
+## Formatting
+
+Prettier is installed as a dev dependency: `npm install`, then `npm run format` (or `npm run format:check` in CI).
+The Jinja2 templates in `app/templates` are excluded (Prettier cannot parse Jinja tags).
+
+Python is formatted and linted with [Ruff](https://docs.astral.sh/ruff/) (settings in `pyproject.toml`):
+`pip install ruff`, then `ruff format app` and `ruff check app` (add `--fix` for safe auto-fixes).

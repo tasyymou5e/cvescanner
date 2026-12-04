@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Reports &middot; CVE &amp; Secrets Scanner</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+{% include "_style.html" %}</head>
+<body>
+{% set active = "reports" %}{% include "_nav.html" %}
+<main>
+<div class="card">
+  <div class="repo-h"><h2>Reports ({{ reports|length }})</h2><span class="sp"></span><a href="/#scan">+ New scan</a></div>
+  {% include "_reports_table.html" %}
+</div>
+</main>
+</body></html>

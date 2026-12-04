@@ -1,0 +1,15 @@
+scan-reports
+repos
+*.ps1
+.env
+**/__pycache__
+node_modules
+package.json
+package-lock.json
+.prettierrc
+.prettierignore
+pyproject.toml
+.ruff_cache
+.pre-commit-config.yaml
+.gitignore
+.git

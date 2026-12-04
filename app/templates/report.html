@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Scan report {{ job_id }}</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+{% include "_style.html" %}
+{% if pdf %}<style>
+@page{size:A4 landscape;margin:12mm 10mm 14mm;
+  @bottom-left{content:"Scan report {{ job_id }}";font-size:8pt;color:#64748b}
+  @bottom-right{content:"Page " counter(page) " of " counter(pages);font-size:8pt;color:#64748b}}
+body{font-size:9pt;background:#fff}main{max-width:none;padding:0}header{padding:8px 0}
+.card{border:none;padding:0;margin-bottom:14px}table{font-size:8pt}th,td{padding:3px 5px}
+td,code{overflow-wrap:anywhere}details>summary{list-style:none}details.finding>summary{break-after:avoid;font-size:9.5pt}.cverec table.kv{break-inside:avoid}
+.nw{white-space:nowrap}.stats{flex-wrap:nowrap}.stat{padding:6px 10px}.stat b{font-size:16pt}
+pre.adv{max-height:none;overflow:visible}.stats{display:flex;gap:10px}
+h2{break-after:avoid}
+.exec{break-after:page}.exec h3{font-size:11pt;margin:14px 0 6px}
+.exec-head{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:3px solid #111827;padding-bottom:8px}
+.exec-kicker{text-transform:uppercase;letter-spacing:.12em;font-size:8pt;color:#64748b;font-weight:700}
+.exec-title{font-size:20pt;margin:2px 0}
+.exec-risk{color:#fff;padding:8px 18px;border-radius:6px;text-align:center;min-width:120px}
+.exec-risk span{display:block;font-size:8pt;text-transform:uppercase;letter-spacing:.08em}.exec-risk b{font-size:16pt}
+.exec-risk.PASS{background:var(--ok)}.exec-risk.MODERATE{background:var(--mod)}
+.exec-lead{font-size:10.5pt;line-height:1.5;margin:10px 0}
+table.exec-kpi td{border:1px solid var(--line);padding:6px 10px;width:16.6%}
+table.exec-kpi span{display:block;font-size:7.5pt;color:#64748b;text-transform:uppercase}
+table.exec-kpi b{font-size:17pt}table.exec-kpi small{font-size:9pt;color:#64748b}
+table.exec-bar{margin:8px 0 2px;table-layout:fixed}table.exec-bar td{color:#fff;font-weight:700;font-size:7.5pt;padding:3px 6px;border:none;white-space:nowrap;overflow:hidden}
+table.exec-cols>tbody>tr>td,table.exec-cols>tr>td{border:none;width:50%;padding:0 10px 0 0}
+ol.exec-actions{margin:0;padding-left:18px}ol.exec-actions li{margin-bottom:4px}
+table.exec-top td,table.exec-repos td{padding:3px 5px}.exec-foot{font-size:7.5pt;margin-top:12px}h3{break-after:avoid}
+</style>{% endif %}</head>
+<body>
+{% if pdf %}<div style="padding:0">{% include "_exec_summary.html" %}</div>{% endif %}
+{% if pdf %}<header><h1>Scan report</h1><span style="color:#94a3b8">{{ started|replace("T"," ") }}</span></header>
+{% else %}{% set active = "reports" %}{% set nav_extra %}<span class="navx">{{ started|replace("T"," ") }}</span>
+<a href="/report/{{ job_id }}/report.pdf" class="btnx">Export PDF</a><a href="/report/{{ job_id }}/report.html">HTML</a><a href="/report/{{ job_id }}/report.json">JSON</a>{% endset %}{% include "_nav.html" %}{% endif %}
+<main>
+<div class="stats" style="margin-bottom:20px">
+  <div class="stat"><span class="muted">Repos scanned</span><b>{{ totals.repos }}</b></div>
+  <div class="stat"><span class="muted">Vulnerabilities</span><b class="{{ 'bad' if totals.vulns else 'ok' }}">{{ totals.vulns }}</b></div>
+  <div class="stat"><span class="muted">Critical / High</span><b class="{{ 'bad' if totals.critical_high else 'ok' }}">{{ totals.critical_high }}</b></div>
+  <div class="stat"><span class="muted">Known exploited (CISA KEV)</span><b class="{{ 'bad' if totals.kev else 'ok' }}">{{ totals.kev or 0 }}</b></div>
+  <div class="stat"><span class="muted">Secrets in history</span><b class="{{ 'bad' if totals.secrets else 'ok' }}">{{ totals.secrets }}</b></div>
+</div>
+
+{% if results|length > 1 %}
+<div class="card"><h2>Summary</h2>
+<table><tr><th>Repository</th><th>Vulnerabilities</th><th>By severity</th><th>KEV</th><th>Secrets</th></tr>
+{% for r in results %}
+<tr><td><a href="#repo-{{ loop.index }}">{{ r.name }}</a></td>
+<td>{% if r.error %}<span class="bad">error</span>{% else %}{{ r.vulns|length }}{% endif %}</td>
+<td>{% for s,c in (r.sev_counts or {}).items() %}<span class="sev {{ s }}">{{ s }} {{ c }}</span> {% endfor %}</td>
+<td class="{{ 'bad' if r.kev_count else 'ok' }}">{{ r.kev_count or 0 }}</td>
+<td class="{{ 'bad' if r.secrets else 'ok' }}">{{ (r.secrets or [])|length }}</td></tr>
+{% endfor %}</table></div>
+{% endif %}
+
+{% for r in results %}{% set ri = loop.index %}
+<div class="card" id="repo-{{ loop.index }}">
+  <div class="repo-h"><h2>{{ r.name }}</h2><span class="muted">{{ r.path }}</span>
+  {% if r.head %}<span class="muted" title="{{ r.head.subject }}">&middot; {{ r.head.branch }} @ <code>{{ r.head.short }}</code> {{ (r.head.date or "")[:10] }}{% if r.head.new_commits is defined %} &middot; {{ r.head.new_commits }} new commit{{ "s" if r.head.new_commits != 1 }} since last scan{% endif %}</span>{% endif %}
+  {% for s,c in (r.sev_counts or {}).items() %}<span class="sev {{ s }}">{{ s }} {{ c }}</span>{% endfor %}</div>
+
+  {% if r.error %}<p class="bad">{{ r.error }}</p>{% else %}
+
+  <h3>Dependency vulnerabilities ({{ r.vulns|length }}) <span class="muted" style="font-weight:400;font-size:13px">&mdash; {{ r.osv_status }}</span></h3>
+  {% if r.plan %}
+  <p><b>Upgrade plan</b> &mdash; minimum version that fixes every known vulnerability per package:</p>
+  <table style="margin-bottom:16px"><tr><th>Worst</th><th>Ecosystem</th><th>Package</th><th>Current</th><th>Upgrade to</th><th>Vulns</th></tr>
+  {% for p in r.plan %}
+  <tr><td><span class="sev {{ p.worst }}">{{ p.worst }}</span>{% if p.kev %} <span class="kev" title="Has a CVE in the CISA Known Exploited Vulnerabilities catalog">KEV</span>{% endif %}</td><td>{{ p.ecosystem }}</td><td><b>{{ p.package }}</b></td><td>{{ p.version }}</td>
+  <td>{% if p.target %}<span class="fix">{{ p.target }}</span>{% else %}<span class="nofix">no fix available</span>{% endif %}</td><td>{{ p.count }}</td></tr>
+  {% endfor %}</table>
+  <details{{ " open" if pdf }}><summary>All {{ r.vulns|length }} advisories</summary>
+  <table><tr><th>Severity</th><th>ID</th><th>CVE</th><th>CVSS</th><th>CWE</th><th>Exploited</th><th>Package</th><th>Version</th><th>Fixed in</th><th>Lockfile</th><th>Summary</th></tr>
+  {% for v in r.vulns %}
+  <tr><td class="nw"><span class="sev {{ v.severity }}">{{ v.severity }}</span>{% if v.score %} <span class="muted">{{ v.score }}</span>{% endif %}</td>
+  <td class="nw"><a href="#f-{{ ri }}-{{ loop.index }}" {% if not pdf %}onclick="openF(this)"{% endif %}>{{ v.id }}</a></td>
+  <td class="nw">{% for c in (v.cve or "").split(", ") if c %}<a href="https://nvd.nist.gov/vuln/detail/{{ c }}" target="_blank" rel="noopener">{{ c }}</a>{% if v.cve_state == "REJECTED" %} <span class="tag">rejected</span>{% endif %}<br>{% endfor %}</td>
+  <td title="{{ v.nvd_vector or '' }}">{% if v.nvd_score is not none %}<b>{{ v.nvd_score }}</b> <span class="muted">{{ v.nvd_severity or "" }}</span>{% else %}<span class="muted">-</span>{% endif %}</td>
+  <td>{{ v.cwe }}</td>
+  <td>{% if v.kev %}<span class="kev" title="Added to CISA KEV {{ v.kev }}{% if v.kev_due %}; federal due date {{ v.kev_due }}{% endif %}">KEV {{ v.kev }}</span>{% elif v.exploitation %}<span class="muted" title="CISA SSVC exploitation">{{ v.exploitation }}</span>{% else %}<span class="muted">-</span>{% endif %}</td>
+  <td>{{ v.package }}</td><td>{{ v.version }}</td>
+  <td>{% if v.fixed %}<span class="fix">{{ v.fixed|join(", ") }}</span>{% else %}<span class="nofix">none</span>{% endif %}</td>
+  <td>{{ v.source }}</td><td>{{ v.summary|truncate(140) if pdf else v.summary }}</td></tr>
+  {% endfor %}</table></details>
+
+  <h3 style="margin-top:18px">Findings &mdash; full vulnerability record ({{ r.vulns|length }})
+    {% if not pdf %}<button type="button" class="linkbtn" onclick="toggleAll(this,'f-{{ ri }}-')">Expand all</button>{% endif %}</h3>
+  {% for v in r.vulns %}
+  <details class="finding" id="f-{{ ri }}-{{ loop.index }}"{{ " open" if pdf }}>
+    <summary><span class="sev {{ v.severity }}">{{ v.severity }}</span>
+      {% if v.kev %}<span class="kev">KEV</span>{% endif %}
+      <b>{{ v.cve or v.id }}</b> &mdash; {{ v.package }} {{ v.version }}
+      {% if v.fixed %}&rarr; <span class="fix">{{ v.fixed|join(", ") }}</span>{% else %}<span class="nofix">no fix</span>{% endif %}
+      <span class="muted">&middot; {{ v.source }}</span></summary>
+    <div class="fbody">
+    <table class="kv">
+      <tr><th>Finding in code</th><td><code>{{ v.source }}</code> declares <b>{{ v.package }}</b> <code>{{ v.version }}</code> ({{ v.ecosystem }})</td></tr>
+      <tr><th>Affected versions</th><td>{{ (v.affected_ranges or ["see advisory"])|join(" &nbsp;|&nbsp; ")|safe }}</td></tr>
+      <tr><th>Fixed in</th><td>{% if v.fixed %}<span class="fix">{{ v.fixed|join(", ") }}</span>{% else %}<span class="nofix">No fixed version published</span>{% endif %}</td></tr>
+      <tr><th>Advisory</th><td><a href="{{ v.url }}" target="_blank" rel="noopener">{{ v.id }}</a>{% if v.aliases %} &middot; aliases: {% for a in v.aliases %}{% if a.startswith("GHSA-") %}<a href="https://github.com/advisories/{{ a }}" target="_blank" rel="noopener">{{ a }}</a>{% elif a.startswith("CVE-") %}<a href="https://www.cve.org/CVERecord?id={{ a }}" target="_blank" rel="noopener">{{ a }}</a>{% else %}{{ a }}{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}</td></tr>
+      {% if v.summary %}<tr><th>Advisory summary</th><td>{{ v.summary }}</td></tr>{% endif %}
+    </table>
+
+    {% for c in v.cve_records %}
+    <div class="cverec">
+      <div class="repo-h"><h4 style="margin:0">{{ c.id }}</h4>
+        {% if c.state %}<span class="tag">{{ c.state }}</span>{% endif %}
+        {% if c.kev_added %}<span class="kev">CISA KEV {{ c.kev_added }}</span>{% endif %}
+        <span class="sp"></span>
+        <a href="https://www.cve.org/CVERecord?id={{ c.id }}" target="_blank" rel="noopener">CVE.org record</a> &middot;
+        <a href="https://nvd.nist.gov/vuln/detail/{{ c.id }}" target="_blank" rel="noopener">NVD</a> &middot;
+        <a href="https://osv.dev/vulnerability/{{ c.id }}" target="_blank" rel="noopener">OSV</a>
+        {% if c.kev_added %} &middot; <a href="https://www.cisa.gov/known-exploited-vulnerabilities-catalog?search_api_fulltext={{ c.id }}" target="_blank" rel="noopener">CISA KEV</a>{% endif %}</div>
+      {% if c.title %}<p style="margin:6px 0"><b>{{ c.title }}</b></p>{% endif %}
+      {% if c.in_db %}
+      <p class="desc">{{ c.description }}</p>
+      <table class="kv">
+        <tr><th>Published / modified</th><td>{{ c.published or "-" }} / {{ c.modified or "-" }}</td></tr>
+        <tr><th>Assigner (CNA)</th><td>{{ c.cna or "-" }}{% if c.nvd_status %} &middot; NVD status: {{ c.nvd_status }}{% endif %}</td></tr>
+        <tr><th>NVD CVSS</th><td>{% if c.nvd_score is not none %}<b>{{ c.nvd_score }}</b> {{ c.nvd_severity }} <code>CVSS {{ c.nvd_version }} {{ c.nvd_vector }}</code>{% else %}-{% endif %}</td></tr>
+        {% if c.cna_score is not none %}<tr><th>CNA / CISA-ADP CVSS</th><td><b>{{ c.cna_score }}</b> {{ c.cna_severity }} <code>{{ c.cna_vector }}</code> ({{ c.cna_source }})</td></tr>{% endif %}
+        <tr><th>Weakness (CWE)</th><td>{% for w in c.cwe %}{% set wn = w[4:] %}{% if wn.isdigit() %}<a href="https://cwe.mitre.org/data/definitions/{{ wn }}.html" target="_blank" rel="noopener">{{ w }}</a>{% else %}{{ w }}{% endif %}{% if not loop.last %}, {% endif %}{% else %}-{% endfor %}</td></tr>
+        {% if c.ssvc_exploitation %}<tr><th>CISA SSVC</th><td>Exploitation: <b>{{ c.ssvc_exploitation }}</b> &middot; Automatable: {{ c.ssvc_automatable }} &middot; Technical impact: {{ c.ssvc_impact }}</td></tr>{% endif %}
+        {% if c.kev_added %}<tr><th>CISA KEV</th><td>{{ c.kev_name or "" }}<br>Added {{ c.kev_added }}{% if c.kev_due %}, federal remediation due {{ c.kev_due }}{% endif %}{% if c.kev_action %}<br><i>{{ c.kev_action }}</i>{% endif %}</td></tr>{% endif %}
+      </table>
+      {% else %}<p class="muted">Not in the local NVD / CVE.org database yet &mdash; use the links above.</p>{% endif %}
+    </div>
+    {% endfor %}
+
+    {% if v.details %}<details class="sub"{{ " open" if pdf }}><summary>Advisory details ({{ v.id }})</summary><pre class="adv">{{ v.details }}</pre></details>{% endif %}
+    {% if v.references %}<details class="sub"{{ " open" if pdf }}><summary>References ({{ v.references|length }})</summary><ul class="refs">
+      {% for ref in v.references %}<li><span class="tag">{{ ref.type|lower }}</span> <a href="{{ ref.url }}" target="_blank" rel="noopener noreferrer">{{ ref.url }}</a></li>{% endfor %}
+    </ul></details>{% endif %}
+    </div>
+  </details>
+  {% endfor %}
+  {% elif r.osv_status == 'ok' %}<p class="ok">No known vulnerabilities.</p>
+  {% else %}<p class="muted">{{ r.osv_status }}</p>{% endif %}
+
+  <h3>Secrets in Git history ({{ r.secrets|length }}) <span class="muted" style="font-weight:400;font-size:13px">&mdash; {{ r.secrets_status }}</span></h3>
+  {% if r.secrets %}
+  <p>Rotate every secret below &mdash; deleting it from the current code does not remove it from history.</p>
+  <table><tr><th>Rule</th><th>File</th><th>Line</th><th>Commit</th><th>Author</th><th>Date</th><th>File in HEAD</th><th>Secret</th></tr>
+  {% for s in r.secrets %}
+  <tr><td title="{{ s.description }}">{{ s.rule }}</td><td>{{ s.file }}</td><td>{{ s.line }}</td><td><code>{{ s.commit }}</code></td>
+  <td>{{ s.author }}</td><td>{{ s.date[:10] }}</td><td>{% if s.in_head %}<b class="bad">yes</b>{% else %}no{% endif %}</td><td><code>{{ s.secret }}</code></td></tr>
+  {% endfor %}</table>
+  {% elif r.secrets_status.startswith('ok') %}<p class="ok">No secrets found.</p>
+  {% else %}<p class="muted">{{ r.secrets_status }}</p>{% endif %}
+
+  {% if r.stig %}
+  <h3>DISA STIG &mdash; {{ r.stig[0].benchmark }} {{ r.stig[0].benchmark_version }}</h3>
+  <table><tr><th>Vuln ID</th><th>STIG ID</th><th>CAT</th><th>Rule</th><th>Status</th><th>Evidence</th></tr>
+  {% for s in r.stig %}
+  <tr><td>{{ s.vid }}</td><td>{{ s.stig_id }}</td>
+  <td>{{ {"high":"CAT I","medium":"CAT II","low":"CAT III"}.get(s.severity, s.severity) }}</td>
+  <td>{{ s.title }}{% if s.cci %}<br><span class="muted">{{ s.cci }}</span>{% endif %}</td>
+  <td class="{{ {'Open':'st-open','Not a Finding':'st-naf'}.get(s.status,'st-nr') }}">{{ s.status }}</td><td>{{ s.evidence }}</td></tr>
+  {% endfor %}</table>
+  {% endif %}
+
+  {% if r.osv_status.startswith('error') or r.secrets_status.startswith('error') %}
+  <details{{ " open" if pdf }}><summary>Tool output</summary><pre class="log">{{ r.osv_log }}
+{{ r.secrets_log }}</pre></details>{% endif %}
+  {% endif %}
+</div>
+{% endfor %}
+<p class="muted">{% for k,v in tools.items() %}{{ k }}: <code>{{ v }}</code> &nbsp; {% endfor %} Finished {{ finished|replace("T"," ") }}<br>
+Data: {% for k,label in [("nvd","NVD"),("cveorg","CVE.org"),("stig","DISA STIG")] %}{{ label }} <code>{{ feeds[k].version if feeds and feeds.get(k) else "not loaded" }}</code> &nbsp; {% endfor %}</p>
+</main>
+{% if not pdf %}<script>
+function openF(a){var d=document.getElementById(a.getAttribute("href").slice(1));if(d)d.open=true;}
+function toggleAll(b,p){var o=b.textContent==="Expand all";document.querySelectorAll('details.finding[id^="'+p+'"]').forEach(function(d){d.open=o;});b.textContent=o?"Collapse all":"Expand all";}
+if(location.hash){var d=document.getElementById(location.hash.slice(1));if(d&&d.tagName==="DETAILS")d.open=true;}
+</script>{% endif %}
+</body></html>

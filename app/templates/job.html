@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Scanning...</title>
+{% include "_style.html" %}</head>
+<body>
+{% set active = "scan" %}{% include "_nav.html" %}
+<main>
+<div class="card">
+  <h2>Scan <code>{{ job.id }}</code></h2>
+  <p>Targets: {{ job.targets|join(", ") }}</p>
+  <p><b id="status">{{ job.status }}</b> <span id="current" class="muted"></span></p>
+  <pre class="log" id="log"></pre>
+</div>
+</main>
+<script>
+async function poll(){
+  const r=await fetch('/api/job/{{ job.id }}'); const j=await r.json();
+  document.getElementById('status').textContent=j.status;
+  document.getElementById('current').textContent=j.current||'';
+  const log=document.getElementById('log'); log.textContent=j.log.join('\n'); log.scrollTop=log.scrollHeight;
+  if(j.status==='done'){location.href='/report/{{ job.id }}';return}
+  if(j.status==='error'){return}
+  setTimeout(poll,1500);
+}
+poll();
+</script>
+</body></html>

@@ -1,0 +1,29 @@
+name: cvescanner
+
+services:
+  cvescanner:
+    build: .
+    image: cvescanner:latest
+    container_name: cvescanner
+    ports:
+      - "127.0.0.1:${PORT:-8080}:8080"
+    volumes:
+      # Folder whose repos show up in the GUI (read-only). Change REPOS_DIR in .env.
+      - "${REPOS_DIR:-./repos}:/repos:ro"
+      # Saved HTML/JSON reports
+      - reports:/reports
+      # Local NVD / CVE.org / STIG database
+      - vulndata:/data
+    environment:
+      # Hours between feed refreshes (0 = manual only). CVE.org full list refreshes weekly.
+      FEED_UPDATE_HOURS: "${FEED_UPDATE_HOURS:-24}"
+      FEED_SOURCES: "${FEED_SOURCES:-nvd,cveorg,stig}"
+      # Pin a specific STIG compilation zip (blank = newest month found on dl.dod.cyber.mil)
+      STIG_URL: "${STIG_URL:-}"
+      # Same folder as REPOS_DIR, so Windows paths typed in the GUI map to /repos
+      REPOS_HOST_DIR: "${REPOS_DIR:-./repos}"
+    restart: unless-stopped
+
+volumes:
+  reports:
+  vulndata:

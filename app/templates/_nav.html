@@ -1,0 +1,13 @@
+{# Top menu shared by every page. `active` picks the highlighted item. #}
+<header>
+  <h1><a href="/" class="brand">CVE &amp; Secrets Scanner</a></h1>
+  <nav class="topnav">
+    <a href="/" class="{{ 'on' if active == 'home' }}">Home</a>
+    <a href="/#scan" class="{{ 'on' if active == 'scan' }}">New scan</a>
+    <a href="/reports" class="{{ 'on' if active == 'reports' }}">Reports</a>
+    <a href="/#feeds" class="{{ 'on' if active == 'feeds' }}">Data feeds</a>
+    <a href="/cve" class="{{ 'on' if active == 'cve' }}">CVE lookup</a>
+  </nav>
+  <span class="sp"></span>
+  {{ nav_extra|default("") }}
+</header>

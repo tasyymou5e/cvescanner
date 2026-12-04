@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>{{ cid or "CVE lookup" }}</title>
+{% include "_style.html" %}</head>
+<body>
+{% set active = "cve" %}{% include "_nav.html" %}
+<main>
+<form action="/cve" method="get" class="card" style="display:flex;gap:8px">
+  <input type="text" name="id" value="{{ cid }}" placeholder="CVE-2024-3094"><button>Look up</button></form>
+{% if cid %}
+<div class="card">
+  {% if not data %}
+  <h2>{{ cid }}</h2><p class="muted">Not in the local database. {% if not feeds %}Run a feed update first.{% endif %}
+    <a href="https://www.cve.org/CVERecord?id={{ cid }}" target="_blank" rel="noopener">cve.org</a> &middot;
+    <a href="https://nvd.nist.gov/vuln/detail/{{ cid }}" target="_blank" rel="noopener">NVD</a></p>
+  {% else %}{% set n = data.nvd or {} %}{% set c = data.cveorg or {} %}
+  <div class="repo-h"><h2>{{ cid }}</h2>
+    {% if n.cvss_severity %}<span class="sev {{ n.cvss_severity }}">{{ n.cvss_severity }} {{ n.cvss_score }}</span>{% endif %}
+    {% if n.kev_added or c.kev_added %}<span class="kev">CISA KEV {{ n.kev_added or c.kev_added }}</span>{% endif %}
+    {% if c.state %}<span class="tag">{{ c.state }}</span>{% endif %}</div>
+  {% if c.title %}<p><b>{{ c.title }}</b></p>{% endif %}
+  <p>{{ n.description or c.description }}</p>
+  <table>
+    <tr><th style="width:220px">Published</th><td>{{ (n.published or c.published or "")[:10] }}</td></tr>
+    <tr><th>Last modified</th><td>{{ (n.modified or c.updated or "")[:10] }}</td></tr>
+    <tr><th>Assigner (CNA)</th><td>{{ c.cna or "-" }}</td></tr>
+    <tr><th>NVD status</th><td>{{ n.status or "-" }}</td></tr>
+    <tr><th>NVD CVSS</th><td>{% if n.cvss_score is not none %}{{ n.cvss_score }} {{ n.cvss_severity }} <code>CVSS {{ n.cvss_version }} {{ n.cvss_vector }}</code>{% else %}-{% endif %}</td></tr>
+    <tr><th>CNA / CISA-ADP CVSS</th><td>{% if c.score is not none %}{{ c.score }} {{ c.severity }} <code>{{ c.vector }}</code> ({{ c.score_source }}){% else %}-{% endif %}</td></tr>
+    <tr><th>CWE</th><td>{{ n.cwe or "-" }}</td></tr>
+    <tr><th>CISA SSVC</th><td>{% if c.ssvc_exploitation %}Exploitation: <b>{{ c.ssvc_exploitation }}</b> &middot; Automatable: {{ c.ssvc_automatable }} &middot; Technical impact: {{ c.ssvc_impact }}{% else %}-{% endif %}</td></tr>
+    <tr><th>CISA KEV</th><td>{% if n.kev_added or c.kev_added %}Added {{ n.kev_added or c.kev_added }}{% if n.kev_due %}, due {{ n.kev_due }}{% endif %}{% if n.kev_action %}<br>{{ n.kev_action }}{% endif %}{% else %}Not listed{% endif %}</td></tr>
+  </table>
+  <p><a href="https://www.cve.org/CVERecord?id={{ cid }}" target="_blank" rel="noopener">cve.org</a> &middot;
+     <a href="https://nvd.nist.gov/vuln/detail/{{ cid }}" target="_blank" rel="noopener">NVD</a> &middot;
+     <a href="https://osv.dev/vulnerability/{{ cid }}" target="_blank" rel="noopener">OSV</a></p>
+  {% endif %}
+</div>
+{% endif %}
+</main>
+</body></html>

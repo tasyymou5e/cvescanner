@@ -1,0 +1,10 @@
+# local settings (paths, tokens)
+.env
+# tooling
+node_modules/
+__pycache__/
+*.pyc
+.ruff_cache/
+# scan output
+scan-reports/
+repos/

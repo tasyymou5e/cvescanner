@@ -1,0 +1,5 @@
+node_modules
+package-lock.json
+scan-reports
+# Jinja2 templates: Prettier's HTML parser does not understand {% %} / {{ }} and would break them
+app/templates

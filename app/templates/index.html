@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>CVE &amp; Secrets Scanner</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+{% include "_style.html" %}</head>
+<body>
+{% set active = "home" %}{% include "_nav.html" %}
+<main>
+<form method="post" action="/scan" id="scan">
+<div class="grid">
+  <div class="card">
+    <h2>Local repositories <span class="muted" style="font-weight:400">({{ repos_host or repos_root }})</span></h2>
+    {% if repos %}
+    <p style="margin:0 0 8px">
+      <input type="text" id="filter" placeholder="Filter..." style="width:60%">
+      <button type="button" class="secondary" onclick="toggleAll(true)">All</button>
+      <button type="button" class="secondary" onclick="toggleAll(false)">None</button>
+    </p>
+    <div class="repolist" id="repolist">
+      {% for r in repos %}
+      <label data-name="{{ r.rel|lower }}"><input type="checkbox" name="repo" value="{{ r.rel }}">
+        <span>{{ r.rel }}</span>
+        {% if r.git %}<span class="tag git">git</span>{% else %}<span class="tag">folder</span>{% endif %}</label>
+      {% endfor %}
+    </div>
+    <p class="muted" style="margin:6px 0 0">Git repos get a full-history secrets scan; plain folders get a file scan.</p>
+    {% else %}
+    <p class="muted">No folders found. Mount a folder at <code>{{ repos_root }}</code> (set <code>REPOS_DIR</code> in <code>.env</code>).</p>
+    {% endif %}
+    <label class="muted" for="paths" style="display:block;margin-top:14px">Or enter folder paths, one per line</label>
+    <div class="pathrow">
+      <textarea name="paths" id="paths" rows="2" placeholder="{{ (repos_host or repos_root) ~ '/my-project' }}"></textarea>
+      <button type="button" class="secondary" onclick="openBrowser()">Browse&hellip;</button>
+    </div>
+    <p class="muted" style="margin:4px 0 0;font-size:12px">Any folder inside <code>{{ repos_host or repos_root }}</code>, as a full path or relative to it. To reach other folders, change <code>REPOS_DIR</code> in <code>.env</code>.</p>
+  </div>
+
+  <div class="card">
+    <h2>Remote repositories</h2>
+    <div id="accounts"></div>
+    <details id="loginbox" class="sub"><summary>Sign in to a Git host</summary>
+      <div class="loginform">
+        <label class="muted">Host type
+          <select id="lg-provider">{% for k, label in [("github","GitHub"),("gitlab","GitLab"),("gitea","Gitea / Forgejo"),("other","Other (credentials only)")] %}<option value="{{ k }}">{{ label }}</option>{% endfor %}</select></label>
+        <label class="muted">Host <input type="text" id="lg-host" placeholder="github.com"></label>
+        <label class="muted">Username <input type="text" id="lg-user" placeholder="from token if left blank" autocomplete="off"></label>
+        <label class="muted">Personal access token <input type="password" id="lg-token" autocomplete="off"></label>
+        <label class="muted"><input type="checkbox" id="lg-remember"> Remember on this machine (saved in the container's data volume)</label>
+        <p class="muted" id="lg-hint" style="font-size:12px;margin:0"></p>
+        <p style="margin:6px 0 0"><button type="button" onclick="gitLogin()" id="lg-btn">Sign in</button> <span id="lg-msg" class="bad"></span></p>
+      </div>
+    </details>
+
+    <div id="picker" hidden>
+      <p style="margin:10px 0 6px;display:flex;gap:8px">
+        <select id="pk-acc"></select>
+        <input type="text" id="pk-filter" placeholder="Filter repositories...">
+      </p>
+      <div class="repolist" id="pk-list" style="max-height:260px"></div>
+      <p class="muted" id="pk-msg" style="margin:4px 0 0;font-size:12px"></p>
+    </div>
+
+    <div id="mirrors-box" hidden>
+      <h3 style="margin:16px 0 6px;font-size:14px">Cached clones
+        <span class="muted" style="font-weight:400">(scans fetch only new commits)</span>
+        <button type="button" class="linkbtn" id="mr-update" onclick="updateMirrors()">Fetch updates now</button></h3>
+      <div class="repolist" id="mr-list" style="max-height:200px"></div>
+      <p class="muted" id="mr-msg" style="margin:4px 0 0;font-size:12px"></p>
+    </div>
+
+    <details class="sub"><summary>Add by URL</summary>
+      <label class="muted">Git URLs to clone, one per line (https only). Signed-in accounts are used for matching hosts.</label>
+      <textarea name="urls" rows="3" placeholder="https://github.com/org/repo.git"></textarea>
+      <label class="muted" style="display:block;margin-top:8px">One-off access token (not saved; only if you are not signed in)</label>
+      <input type="password" name="token" autocomplete="off">
+    </details>
+  </div>
+</div>
+<div class="card">
+  <h2>Options</h2>
+  <label><input type="checkbox" name="osv" checked> Dependency CVEs (OSV-Scanner)</label> &nbsp;
+  <label><input type="checkbox" name="secrets" checked> Secrets in Git history (Gitleaks)</label> &nbsp;
+  <label><input type="checkbox" name="show_secrets"> Show secret values in report (default: redacted)</label>
+  <p style="margin:12px 0 0"><button type="submit">Scan selected</button> <span class="muted" id="sel-count"></span></p>
+</div>
+</form>
+
+<dialog id="browser">
+  <div class="br-head"><b>Choose a folder</b><button type="button" class="secondary" onclick="browser.close()">Close</button></div>
+  <div id="br-crumbs" class="br-crumbs"></div>
+  <div class="repolist" id="br-list" style="max-height:50vh"></div>
+  <p class="bad" id="br-msg"></p>
+  <div class="br-foot"><span class="muted" id="br-cur"></span><button type="button" onclick="addPath(BR.rel)">Add this folder</button></div>
+</dialog>
+
+<div class="card" id="feeds">
+  <h2>Vulnerability data</h2>
+  <p class="muted" style="margin-top:-6px">OSV-Scanner queries osv.dev live. Results are enriched from local copies of the feeds below
+    (CVSS, CWE, CISA KEV, SSVC exploitation, DISA ASD STIG mapping). Feeds refresh automatically.</p>
+  {% set src = [("nvd","NVD CVE feeds","https://nvd.nist.gov/vuln/data-feeds","CVSS, CWE, CISA KEV"),
+                ("cveorg","CVE.org CVE List","https://www.cve.org/downloads","CVE records, CNA scores, CISA SSVC + KEV"),
+                ("stig","DISA SRG/STIG Library","https://www.cyber.mil/stigs/compilations","ASD STIG rules for findings")] %}
+  <form method="post" action="/feeds/update">
+  <table><tr><th></th><th>Source</th><th>Provides</th><th>Version</th><th>Records</th><th>Last updated (UTC)</th><th>Detail</th></tr>
+  {% for key,name,url,what in src %}{% set s = feeds.get(key) %}
+  <tr><td><input type="checkbox" name="{{ key }}" checked></td>
+    <td><a href="{{ url }}" target="_blank" rel="noopener">{{ name }}</a></td><td class="muted">{{ what }}</td>
+    <td>{{ s.version if s else "-" }}</td><td>{{ "{:,}".format(s.records) if s and s.records is not none else "-" }}</td>
+    <td>{{ s.updated_at|replace("T"," ")|replace("+00:00","") if s else "never" }}</td><td class="muted">{{ s.detail if s else "" }}</td></tr>
+  {% endfor %}</table>
+  <p style="margin:12px 0 0;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+    <button type="submit" id="upd-btn">Update now</button>
+    <label class="muted"><input type="checkbox" name="force"> Force full re-download</label>
+    <span id="feed-msg" class="muted">{{ feed_state.message if feed_state.running else "" }}</span>
+  </p></form>
+  <details id="feed-log-wrap" {% if feed_state.running %}open{% endif %}><summary>Update log</summary><pre class="log" id="feed-log">{{ feed_state.log|join("\n") }}</pre></details>
+  <form action="/cve" method="get" style="margin-top:14px;display:flex;gap:8px;max-width:460px">
+    <input type="text" name="id" placeholder="Look up CVE-2024-3094"><button class="secondary">Look up</button></form>
+</div>
+
+<div class="card" id="reports">
+  <h2>Recent reports</h2>
+  {% include "_reports_table.html" %}
+  {% if more_reports %}<p><a href="/reports">All {{ more_reports }} reports &rarr;</a></p>{% endif %}
+</div>
+<p class="muted">{% for k,v in tools.items() %}{{ k }}: <code>{{ v }}</code> &nbsp; {% endfor %}</p>
+</main>
+<script>
+const f=document.getElementById('filter');
+if(f) f.addEventListener('input',()=>{const q=f.value.toLowerCase();
+  document.querySelectorAll('#repolist label').forEach(l=>l.style.display=l.dataset.name.includes(q)?'':'none')});
+let wasRunning={{ 'true' if feed_state.running else 'false' }};
+async function pollFeeds(){
+  try{const j=await (await fetch('/api/feeds')).json();
+    const b=document.getElementById('upd-btn'); b.disabled=j.state.running; b.textContent=j.state.running?'Updating...':'Update now';
+    document.getElementById('feed-msg').textContent=j.state.running?j.state.message:(j.state.error?'Last update error: '+j.state.error:'');
+    const l=document.getElementById('feed-log'); l.textContent=j.state.log.join('\n'); l.scrollTop=l.scrollHeight;
+    if(wasRunning&&!j.state.running){location.reload();return}
+    wasRunning=j.state.running;}catch(e){}
+  setTimeout(pollFeeds,wasRunning?2000:15000);
+}
+pollFeeds();
+function toggleAll(v){document.querySelectorAll('#repolist label').forEach(l=>{if(l.style.display!=='none')l.querySelector('input').checked=v})}
+// ---- folder picker
+const browser=document.getElementById('browser'),BR={rel:'',root:''};
+const esc=t=>String(t??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function openBrowser(){browser.showModal();loadDir(BR.rel)}
+async function loadDir(rel){
+  const msg=document.getElementById('br-msg');msg.textContent='';
+  const r=await fetch('/api/browse?path='+encodeURIComponent(rel));const j=await r.json();
+  if(!r.ok){msg.textContent=j.error;return}
+  Object.assign(BR,{rel:j.rel,root:j.root});
+  const parts=j.rel?j.rel.split('/'):[];let acc='';
+  document.getElementById('br-crumbs').innerHTML='<a href="#" data-rel="">'+esc(j.root)+'</a>'+parts.map(p=>{acc=acc?acc+'/'+p:p;return ' / <a href="#" data-rel="'+esc(acc)+'">'+esc(p)+'</a>'}).join('');
+  document.getElementById('br-cur').textContent=j.display+(j.git?'  (git repo)':'');
+  document.getElementById('br-list').innerHTML=(j.parent!==null?'<div class="br-row" data-open="'+esc(j.parent)+'"><span>&#8617; ..</span></div>':'')+
+    (j.dirs.length?j.dirs.map(d=>'<div class="br-row" data-open="'+esc(d.rel)+'"><span>&#128193; '+esc(d.name)+'</span>'+(d.git?'<span class="tag git">git</span>':'')+
+      '<button type="button" class="linkbtn" data-add="'+esc(d.rel)+'">Add</button></div>').join(''):'<p class="muted" style="padding:6px 10px">No subfolders.</p>');
+}
+document.getElementById('br-crumbs').addEventListener('click',e=>{const a=e.target.closest('a');if(a){e.preventDefault();loadDir(a.dataset.rel)}});
+document.getElementById('br-list').addEventListener('click',e=>{const b=e.target.closest('[data-add]');if(b){e.stopPropagation();addPath(b.dataset.add);return}
+  const row=e.target.closest('[data-open]');if(row)loadDir(row.dataset.open)});
+function addPath(rel){
+  const box=[...document.querySelectorAll('#repolist input')].find(i=>i.value===rel);
+  if(box){box.checked=true}else{const t=document.getElementById('paths');const full=BR.root+(rel?'/'+rel:'');
+    const lines=t.value.split('\n').filter(l=>l.trim());if(!lines.includes(full))lines.push(full);t.value=lines.join('\n')}
+  const m=document.getElementById('br-msg');m.className='ok';m.textContent='Added '+(rel||BR.root);setTimeout(()=>{m.textContent='';m.className='bad'},2500);
+  countSel();
+}
+
+// ---- git accounts, repo picker, cached clones
+const HOSTS={github:'github.com',gitlab:'gitlab.com',gitea:'',other:''};
+const HINTS={github:'Create a token at github.com → Settings → Developer settings → Personal access tokens (scope: repo, or read-only Contents for fine-grained).',
+  gitlab:'Create a token in GitLab → Preferences → Access tokens (scopes: read_api, read_repository).',
+  gitea:'Create a token in Settings → Applications (read access to repositories and user).',
+  other:'Username and token/app password are used to clone URLs on this host; repositories cannot be listed.'};
+let ACCOUNTS=[],REPOS=[];
+const prov=document.getElementById('lg-provider');
+function provChanged(){document.getElementById('lg-host').placeholder=HOSTS[prov.value]||'git.example.org';document.getElementById('lg-hint').textContent=HINTS[prov.value]}
+prov.addEventListener('change',provChanged);provChanged();
+document.querySelectorAll('.loginform input').forEach(i=>i.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();gitLogin()}}));
+document.getElementById('pk-filter').addEventListener('keydown',e=>{if(e.key==='Enter')e.preventDefault()});
+const post=(url,body)=>fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});
+async function loadAccounts(){
+  const j=await (await fetch('/api/git/accounts')).json();ACCOUNTS=j.accounts;
+  document.getElementById('accounts').innerHTML=ACCOUNTS.length?ACCOUNTS.map(a=>'<div class="acct"><span class="tag git">'+esc(a.label)+'</span> <b>'+esc(a.username)+'</b> <span class="muted">@ '+esc(a.host)+(a.remember?' &middot; remembered':'')+'</span>'+
+    '<button type="button" class="linkbtn" onclick="gitLogout(\''+a.id+'\')">Sign out</button></div>').join(''):'<p class="muted" style="margin:0">Not signed in to any Git host.</p>';
+  document.getElementById('loginbox').open=!ACCOUNTS.length;
+  const listable=ACCOUNTS.filter(a=>a.provider!=='other'),sel=document.getElementById('pk-acc'),cur=sel.value;
+  sel.innerHTML=listable.map(a=>'<option value="'+a.id+'">'+esc(a.username+' @ '+a.host)+'</option>').join('');
+  if(listable.some(a=>a.id===cur))sel.value=cur;
+  document.getElementById('picker').hidden=!listable.length;
+  if(listable.length)loadRepos();
+}
+async function gitLogin(){
+  const b=document.getElementById('lg-btn'),m=document.getElementById('lg-msg');m.textContent='';b.disabled=true;b.textContent='Checking...';
+  try{const r=await post('/api/git/login',{provider:prov.value,host:document.getElementById('lg-host').value,username:document.getElementById('lg-user').value,
+      token:document.getElementById('lg-token').value,remember:document.getElementById('lg-remember').checked});const j=await r.json();
+    if(!r.ok){m.textContent=j.error;return}
+    document.getElementById('lg-token').value='';document.getElementById('pk-acc').value=j.account.id;await loadAccounts();document.getElementById('pk-acc').value=j.account.id;loadRepos();
+  }finally{b.disabled=false;b.textContent='Sign in'}
+}
+async function gitLogout(id){await post('/api/git/logout/'+id);loadAccounts()}
+async function loadRepos(){
+  const id=document.getElementById('pk-acc').value,m=document.getElementById('pk-msg'),list=document.getElementById('pk-list');
+  if(!id)return;m.textContent='Loading repositories...';list.innerHTML='';
+  const r=await fetch('/api/git/repos/'+id);const j=await r.json();
+  if(!r.ok){m.textContent=j.error;return}
+  REPOS=j.repos.map(x=>({...x,acc:id}));renderRepos();
+}
+function renderRepos(){
+  const q=document.getElementById('pk-filter').value.toLowerCase(),list=document.getElementById('pk-list');
+  const checked=new Set([...document.querySelectorAll('#pk-list input:checked')].map(i=>i.value));
+  const shown=REPOS.filter(r=>r.name.toLowerCase().includes(q));
+  list.innerHTML=shown.map(r=>{const v=r.acc+'|'+r.url+'|'+r.name;return '<label title="'+esc(r.description)+'"><input type="checkbox" name="remote" value="'+esc(v)+'"'+(checked.has(v)?' checked':'')+'><span>'+esc(r.name)+'</span>'+
+    (r.private?'<span class="tag">private</span>':'')+'<span class="muted" style="margin-left:auto;font-size:12px">'+esc(r.branch||'')+' &middot; '+esc((r.updated||'').slice(0,10))+'</span></label>'}).join('')||'<p class="muted" style="padding:6px 10px">No repositories.</p>';
+  document.getElementById('pk-msg').textContent=REPOS.length+' repositories'+(q?', '+shown.length+' shown':'');
+}
+document.getElementById('pk-acc').addEventListener('change',loadRepos);
+document.getElementById('pk-filter').addEventListener('input',renderRepos);
+let mrRunning=false;
+async function loadMirrors(){
+  const j=await (await fetch('/api/git/mirrors')).json();
+  const box=document.getElementById('mirrors-box');box.hidden=!j.mirrors.length&&!j.update.running;
+  const checked=new Set([...document.querySelectorAll('#mr-list input:checked')].map(i=>i.value));
+  document.getElementById('mr-list').innerHTML=j.mirrors.map(m=>{const h=m.head||{};return '<label><input type="checkbox" name="mirror" value="'+esc(m.id)+'"'+(checked.has(m.id)?' checked':'')+'><span>'+esc(m.name)+'</span>'+
+    '<span class="muted" style="font-size:12px" title="'+esc(h.subject||'')+'">'+esc(h.branch||'')+' <code>'+esc(h.short||'')+'</code> '+esc((h.date||'').slice(0,10))+'</span>'+
+    '<span class="muted" style="margin-left:auto;font-size:12px">fetched '+esc((m.synced||'').replace('T',' ').slice(0,16))+'</span>'+
+    '<button type="button" class="danger" title="Delete cached clone" onclick="event.preventDefault();delMirror(\''+esc(m.id)+'\')">&times;</button></label>'}).join('');
+  const b=document.getElementById('mr-update');b.disabled=j.update.running;b.textContent=j.update.running?'Fetching...':'Fetch updates now';
+  document.getElementById('mr-msg').textContent=(j.update.log||[]).join(' · ');
+  if(j.update.running||mrRunning&&!j.update.running){mrRunning=j.update.running;setTimeout(loadMirrors,2000)}
+}
+async function updateMirrors(){await post('/api/git/mirrors/update');mrRunning=true;loadMirrors()}
+async function delMirror(id){if(confirm('Delete this cached clone? It will be cloned again on the next scan.')){await post('/api/git/mirrors/'+id+'/delete');loadMirrors()}}
+function countSel(){const n=document.querySelectorAll('#scan input[type=checkbox][name=repo]:checked, #scan input[name=remote]:checked, #scan input[name=mirror]:checked').length+
+  document.getElementById('paths').value.split('\n').filter(l=>l.trim()).length;document.getElementById('sel-count').textContent=n?n+' selected':''}
+document.getElementById('scan').addEventListener('change',countSel);document.getElementById('paths').addEventListener('input',countSel);
+loadAccounts();loadMirrors();
+</script>
+</body></html>
