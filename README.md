@@ -16,7 +16,11 @@ each has **Export PDF** (A4 landscape, every finding expanded with its full CVE 
 
 ### Choosing local folders
 
-- Tick folders in the list, type full paths (one per line, e.g. `C:\Projects\api` or `//server/share/repo`), or click **Browse…**.
+- Tick folders in the list, type a full path (e.g. `C:\Projects\api` or `//server/share/repo`) and press **Add**, or click
+  **Browse…**. Added folders appear in a list underneath; the × removes a folder.
+- **A plain folder is expanded into the Git repositories inside it** (up to `EXPAND_DEPTH` levels deep, default 4, 500 repos max),
+  shown as a checklist so you can untick or × individual repos. Untick **Expand plain folders…** under Options to scan
+  the folder as one project instead. Uploaded folders are expanded the same way.
 - **Browse…** starts at _Shared folders_: `REPOS_DIR` and the whole `C:` drive, which is mounted read-only at `/host/drive`.
   Set `HOST_DRIVE` in `.env` to share a different drive or folder instead.
 - **Network shares and other drives:** copy `docker-compose.share.example.yml` to `docker-compose.override.yml`, set

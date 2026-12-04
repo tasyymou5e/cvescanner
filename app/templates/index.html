@@ -26,11 +26,14 @@
     {% else %}
     <p class="muted">No folders found. Mount a folder at <code>{{ repos_root }}</code> (set <code>REPOS_DIR</code> in <code>.env</code>).</p>
     {% endif %}
-    <label class="muted" for="paths" style="display:block;margin-top:14px">Or enter folder paths, one per line</label>
+    <label class="muted" for="path-in" style="display:block;margin-top:14px">Or add a folder by path</label>
     <div class="pathrow">
-      <textarea name="paths" id="paths" rows="2" placeholder="{{ (repos_host or repos_root) ~ '/my-project' }}"></textarea>
+      <input type="text" id="path-in" placeholder="e.g. E:\Code\my-project or {{ (repos_host or repos_root) ~ '/my-project' }}">
+      <button type="button" class="secondary" onclick="addPath(document.getElementById('path-in').value)">Add</button>
       <button type="button" class="secondary" onclick="openBrowser()">Browse&hellip;</button>
     </div>
+    <p class="bad" id="path-msg" style="margin:4px 0 0;font-size:12px"></p>
+    <div id="sel-folders"></div>
     <p class="muted" style="margin:4px 0 0;font-size:12px">Shared with the scanner: {% for r in roots %}<code>{{ r.label }}</code>{% if not loop.last %}, {% endif %}{% endfor %}.
       Type a full path or browse them.</p>
     <p style="margin:12px 0 0"><button type="button" class="secondary" onclick="upInput.click()">Upload a folder&hellip;</button>
@@ -84,7 +87,9 @@
   <h2>Options</h2>
   <label><input type="checkbox" name="osv" checked> Dependency CVEs (OSV-Scanner)</label> &nbsp;
   <label><input type="checkbox" name="secrets" checked> Secrets in Git history (Gitleaks)</label> &nbsp;
-  <label><input type="checkbox" name="show_secrets"> Show secret values in report (default: redacted)</label>
+  <label><input type="checkbox" name="show_secrets"> Show secret values in report (default: redacted)</label><br>
+  <input type="hidden" name="expand_set" value="1">
+  <label><input type="checkbox" name="expand" id="expand" checked> Expand plain folders into the git repos inside them (otherwise scan the folder as one)</label>
   <p style="margin:12px 0 0"><button type="submit">Scan selected</button> <span class="muted" id="sel-count"></span></p>
 </div>
 </form>
@@ -171,12 +176,35 @@ document.getElementById('br-crumbs').addEventListener('click',e=>{const a=e.targ
 document.getElementById('br-list').addEventListener('click',e=>{const b=e.target.closest('[data-add]');if(b){e.stopPropagation();addPath(b.dataset.add);return}
   const row=e.target.closest('[data-open]');if(row)loadDir(row.dataset.open)});
 document.getElementById('br-go').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();loadDir(e.target.value)}});
-function addPath(path){
-  const t=document.getElementById('paths');const lines=t.value.split('\n').filter(l=>l.trim());
-  if(!lines.includes(path))lines.push(path);t.value=lines.join('\n');
-  const m=document.getElementById('br-msg');m.className='ok';m.textContent='Added '+path;setTimeout(()=>{m.textContent='';m.className='bad'},2500);
-  countSel();
+const SEL=document.getElementById('sel-folders');
+function flash(text,ok){const inDlg=browser.open,m=document.getElementById(inDlg?'br-msg':'path-msg');m.className=ok?'ok':'bad';m.textContent=text;
+  if(ok)setTimeout(()=>{if(m.textContent===text){m.textContent='';m.className='bad'}},3000)}
+async function addPath(path){
+  path=(path||'').trim();if(!path)return;
+  const r=await fetch('/api/expand?path='+encodeURIComponent(path));const j=await r.json();
+  if(!r.ok){flash(j.error,false);return}
+  if([...SEL.children].some(d=>d.dataset.path===j.path)){flash(j.path+' is already added',true);return}
+  const exp=!j.git&&j.repos.length>0,box=document.createElement('div');box.className='self';box.dataset.path=j.path;
+  const tag=j.git?'<span class="tag git">git</span>':exp?'<span class="tag git">'+j.repos.length+(j.capped?'+':'')+' git repo'+(j.repos.length!==1?'s':'')+'</span>':'<span class="tag">folder, no git repos</span>';
+  box.innerHTML='<div class="self-h"><span>&#128193; '+esc(j.path)+'</span>'+tag+'<button type="button" class="danger" title="Remove folder">&times;</button></div>'+
+    (exp?'<input type="hidden" name="path" class="asfolder" value="'+esc(j.path)+'" disabled>'+
+      '<details class="sub"><summary>Repositories to scan <span class="cnt"></span> &middot; <a href="#" data-all="1">all</a> / <a href="#" data-all="0">none</a></summary><div class="repolist" style="max-height:220px">'+
+      j.repos.map(x=>'<label><input type="checkbox" name="path" class="asrepo" value="'+esc(x.path)+'" checked><span>'+esc(x.name)+'</span>'+
+        '<button type="button" class="danger" title="Remove this repo" data-rm="1">&times;</button></label>').join('')+'</div></details>'
+    :'<input type="hidden" name="path" value="'+esc(j.path)+'">');
+  box.querySelector('.self-h .danger').onclick=()=>{box.remove();countSel()};
+  box.addEventListener('click',e=>{
+    const rm=e.target.closest('[data-rm]');if(rm){e.preventDefault();rm.closest('label').remove();if(!box.querySelector('.asrepo'))box.remove();countSel();return}
+    const all=e.target.closest('[data-all]');if(all){e.preventDefault();box.querySelectorAll('.asrepo').forEach(c=>c.checked=all.dataset.all==='1');countSel()}});
+  SEL.appendChild(box);applyExpand();countSel();
+  document.getElementById('path-in').value='';
+  flash('Added '+j.path+(exp?' ('+j.repos.length+' git repos)':''),true);
 }
+function applyExpand(){const on=document.getElementById('expand').checked;
+  SEL.querySelectorAll('.self').forEach(b=>{const f=b.querySelector('.asfolder');if(!f)return;f.disabled=on;
+    b.querySelectorAll('.asrepo').forEach(c=>c.disabled=!on);b.querySelector('details').style.opacity=on?'':'.45'})}
+document.getElementById('expand').addEventListener('change',()=>{applyExpand();countSel()});
+document.getElementById('path-in').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();addPath(e.target.value)}});
 
 // ---- upload a folder from any drive or network share (copied into the container for this scan only)
 const SKIP_UP=new Set(['node_modules','.venv','venv','__pycache__','dist','build','target','.ruff_cache','.pytest_cache','.mypy_cache','.next','.gradle']);
@@ -269,9 +297,9 @@ async function loadMirrors(){
 }
 async function updateMirrors(){await post('/api/git/mirrors/update');mrRunning=true;loadMirrors()}
 async function delMirror(id){if(confirm('Delete this cached clone? It will be cloned again on the next scan.')){await post('/api/git/mirrors/'+id+'/delete');loadMirrors()}}
-function countSel(){const n=document.querySelectorAll('#scan input[type=checkbox][name=repo]:checked, #scan input[name=remote]:checked, #scan input[name=mirror]:checked').length+
-  document.getElementById('paths').value.split('\n').filter(l=>l.trim()).length+document.querySelectorAll('#scan input[name=upload]').length;document.getElementById('sel-count').textContent=n?n+' selected':''}
-document.getElementById('scan').addEventListener('change',countSel);document.getElementById('paths').addEventListener('input',countSel);
+function countSel(){const n=document.querySelectorAll('#scan input[type=checkbox][name=repo]:checked, #scan input[name=remote]:checked, #scan input[name=mirror]:checked, #scan input[name=path][type=checkbox]:checked:not(:disabled), #scan input[name=path][type=hidden]:not(:disabled), #scan input[name=upload]').length;
+  SEL.querySelectorAll('.self').forEach(b=>{const c=b.querySelector('.cnt');if(c)c.textContent='('+b.querySelectorAll('.asrepo:checked').length+' of '+b.querySelectorAll('.asrepo').length+')'});document.getElementById('sel-count').textContent=n?n+' selected':''}
+document.getElementById('scan').addEventListener('change',countSel);
 loadAccounts();loadMirrors();
 </script>
 </body></html>

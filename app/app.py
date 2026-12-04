@@ -164,6 +164,44 @@ def resolve_user_path(text):
     return root, p
 
 
+EXPAND_DEPTH = int(os.environ.get("EXPAND_DEPTH", "4"))
+EXPAND_MAX = 500
+
+
+def find_git_repos(top, depth=EXPAND_DEPTH):
+    """Git repos inside a plain folder (not descending into a repo), up to depth levels down."""
+    found = []
+
+    def walk(d, level):
+        if len(found) >= EXPAND_MAX:
+            return
+        try:
+            entries = sorted(os.scandir(d), key=lambda e: e.name.lower())
+        except OSError:
+            return
+        for e in entries:
+            try:
+                if (
+                    not e.is_dir(follow_symlinks=False)
+                    or e.name.startswith((".", "$"))
+                    or e.name in SKIP_DIRS
+                ):
+                    continue
+                if os.path.exists(os.path.join(e.path, ".git")):
+                    found.append(e.path)
+                elif level < depth:
+                    walk(e.path, level + 1)
+            except OSError:
+                continue
+
+    walk(top, 1)
+    return found
+
+
+def is_git_dir(p):
+    return os.path.exists(os.path.join(p, ".git"))
+
+
 def path_name(root, p):
     """Short name for a scanned folder: relative to REPOS_ROOT, else its host path."""
     if root is ROOTS[0]:
@@ -441,6 +479,22 @@ def upload_delete(uid):
     return jsonify({"ok": True})
 
 
+@app.route("/api/expand")
+def expand_api():
+    """What a folder turns into when added: itself if it is a git repo, else the git repos inside it."""
+    root, p = resolve_user_path(request.args.get("path", ""))
+    if not root:
+        return jsonify({"error": p}), 400
+    here = _display(root, p)
+    if is_git_dir(p):
+        return jsonify({"path": here, "git": True, "repos": []})
+    repos = [
+        {"path": _display(root, rp), "name": os.path.relpath(rp, p).replace("\\", "/")}
+        for rp in find_git_repos(p)
+    ]
+    return jsonify({"path": here, "git": False, "repos": repos, "capped": len(repos) >= EXPAND_MAX})
+
+
 def _json_body():
     # JSON only: a cross-site form post cannot send application/json without a CORS preflight
     if not request.is_json:
@@ -526,17 +580,27 @@ def start_scan():
         p = safe_local_path(rel)
         if p:
             add({"kind": "local", "name": rel, "path": p})
-    for line in (request.form.get("paths") or "").splitlines():
-        if line.strip():
-            root, p = resolve_user_path(line)
-            if not root:
-                abort(400, p)
-            add({"kind": "local", "name": path_name(root, p), "path": p})
+    expand = "expand" in request.form or "expand_set" not in request.form  # default on
+    typed = (request.form.get("paths") or "").splitlines() + request.form.getlist("path")
+    for line in typed:
+        if not line.strip():
+            continue
+        root, p = resolve_user_path(line)
+        if not root:
+            abort(400, p)
+        repos = find_git_repos(p) if expand and not is_git_dir(p) else []
+        for rp in repos or [p]:
+            add({"kind": "local", "name": path_name(root, rp), "path": rp})
     for uid in request.form.getlist("upload"):
         d = upload_dir(uid)
         tops = [e for e in os.scandir(d) if e.is_dir()] if d else []
         if len(tops) == 1:
-            add({"kind": "local", "name": tops[0].name + " (uploaded)", "path": tops[0].path, "cleanup": d})
+            top = tops[0]
+            repos = find_git_repos(top.path) if expand and not is_git_dir(top.path) else []
+            for rp in repos or [top.path]:
+                rel = os.path.relpath(rp, top.path).replace("\\", "/")
+                name = top.name + ("" if rel == "." else "/" + rel) + " (uploaded)"
+                add({"kind": "local", "name": name, "path": rp, "cleanup": d})
     for line in (request.form.get("urls") or "").splitlines():
         url = line.strip()
         if not url:
