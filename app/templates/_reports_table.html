@@ -18,6 +18,7 @@
     <span class="muted" id="rep-shown"></span>
     {% endif %}
     <span class="repacts">
+    {% if report_filters %}<button type="button" class="secondary" id="rep-csv" onclick="repCsv()" title="Download the reports shown, in the order shown">Export CSV</button>{% endif %}
     <button type="submit" class="secondary" id="rep-delsel" disabled
       onclick="return confirm('Delete the ' + repSel().length + ' selected report(s)? This cannot be undone.')">Delete selected</button>
     <button type="submit" class="secondary danger-out" id="rep-delall" name="all" value="1"
@@ -25,7 +26,7 @@
   </div>
   <table><tr><th class="cb"><input type="checkbox" id="rep-all" title="Select all" aria-label="Select all reports" onchange="repAll(this.checked)"></th>{% for k, label in [("st", "Started"), ("t", "Targets"), ("v", "Vulns"), ("ch", "Crit/High"), ("s", "Secrets")] %}<th class="sortable" data-k="{{ k }}"><button type="button" class="sortbtn" onclick="repSort('{{ k }}')" title="Sort by {{ label }}">{{ label }}</button></th>{% endfor %}<th></th></tr>
   {% for r in reports %}
-  <tr class="reprow" data-q="{{ (r.started|replace('T',' ')) ~ ' ' ~ r.targets|join(' ') ~ ' ' ~ r.id }}" data-st="{{ r.started or '' }}" data-t="{{ r.targets|join(', ')|lower }}" data-d="{{ (r.started or '')[:10] }}" data-v="{{ r.vulns or 0 }}" data-ch="{{ r.critical_high or 0 }}" data-s="{{ r.secrets or 0 }}">
+  <tr class="reprow" data-m="{{ r|tojson|forceescape }}" data-q="{{ (r.started|replace('T',' ')) ~ ' ' ~ r.targets|join(' ') ~ ' ' ~ r.id }}" data-st="{{ r.started or '' }}" data-t="{{ r.targets|join(', ')|lower }}" data-d="{{ (r.started or '')[:10] }}" data-v="{{ r.vulns or 0 }}" data-ch="{{ r.critical_high or 0 }}" data-s="{{ r.secrets or 0 }}">
       <td class="cb"><input type="checkbox" name="ids" value="{{ r.id }}" aria-label="Select report {{ r.id }}" onchange="repCount()"></td>
       <td>{{ r.started|replace("T"," ") }}</td>
       <td>{{ r.targets|join(", ")|truncate(90) }}</td>
@@ -85,6 +86,20 @@
     document.querySelectorAll('#repform th.sortable').forEach(th=>{const on=th.dataset.k===k;
       th.setAttribute('aria-sort',on?(dir>0?'ascending':'descending'):'none');th.classList.toggle('on',on);th.classList.toggle('asc',on&&dir>0)})}
   repApplySort();
+  // CSV of the rows shown (filters applied), in the order shown. Cells that a spreadsheet would
+  // run as a formula are prefixed with ' so a crafted target name cannot execute anything.
+  function repCsv(){
+    const rows=repRows();if(!rows.length)return;
+    const cell=v=>{let s=v==null?'':String(v);if(/^[=+\-@\t\r]/.test(s))s="'"+s;return /[",\r\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s};
+    const head=['Report ID','Started','Finished','Targets','Repos','Vulnerabilities','Critical/High','Known exploited (KEV)','Secrets','Report URL'];
+    const lines=[head.map(cell).join(',')];
+    rows.forEach(r=>{const m=JSON.parse(r.dataset.m);
+      lines.push([m.id,(m.started||'').replace('T',' '),(m.finished||'').replace('T',' '),(m.targets||[]).join('; '),m.repos,m.vulns,m.critical_high,m.kev,m.secrets,
+        location.origin+'/report/'+m.id].map(cell).join(','))});
+    const a=document.createElement('a'),d=new Date(),p=n=>String(n).padStart(2,'0');
+    a.href=URL.createObjectURL(new Blob(['﻿'+lines.join('\r\n')+'\r\n'],{type:'text/csv;charset=utf-8'}));
+    a.download='scan-reports-'+d.getFullYear()+p(d.getMonth()+1)+p(d.getDate())+(repFiltered()?'-filtered':'')+'.csv';
+    document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000)}
   if(document.getElementById('rep-q'))addEventListener('pageshow',repFilter);  // browsers restore typed filters on reload
   </script>
   {% else %}<p class="muted">No scans yet.</p>{% endif %}
