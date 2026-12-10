@@ -16,7 +16,7 @@ from werkzeug.exceptions import HTTPException
 WAIT_MAX = 3600  # longest a POST /scans call may block for its result, in seconds
 LOG_TAIL = 20
 ID_RE = re.compile(r"[\w-]+")
-SUMMARY_KEYS = ("repos", "vulns", "critical_high", "kev", "secrets")
+SUMMARY_KEYS = ("repos", "vulns", "critical_high", "kev", "secrets", "misconfigs", "misconfig_critical_high")
 SEVERITIES = ("CRITICAL", "HIGH", "MODERATE", "MEDIUM", "LOW", "UNKNOWN")
 
 
@@ -98,12 +98,17 @@ def make_blueprint(core):
         """Per-severity counts and a line per scanned repo, from report.json."""
         rep = read_json(job_id, "report.json") or {}
         by_sev = dict.fromkeys(SEVERITIES, 0)
+        mc_sev = dict.fromkeys(SEVERITIES, 0)
         repos = []
         for r in rep.get("results", []):
             vulns = r.get("vulns", [])
             for v in vulns:
                 sev = v.get("severity") or "UNKNOWN"
                 by_sev[sev] = by_sev.get(sev, 0) + 1
+            misconfigs = r.get("misconfigs") or []
+            for m in misconfigs:
+                sev = m.get("severity") or "UNKNOWN"
+                mc_sev[sev] = mc_sev.get(sev, 0) + 1
             row = {
                 "name": r.get("name"),
                 "path": r.get("path"),
@@ -111,6 +116,11 @@ def make_blueprint(core):
                 "critical_high": sum(1 for v in vulns if v.get("severity") in ("CRITICAL", "HIGH")),
                 "kev": r.get("kev_count", 0),
                 "secrets": len(r.get("secrets", [])),
+                "misconfigs": len(misconfigs),
+                "misconfig_critical_high": sum(
+                    1 for m in misconfigs if m.get("severity") in ("CRITICAL", "HIGH")
+                ),
+                "misconfig_status": r.get("misconfig_status", "skipped"),
             }
             if r.get("error"):
                 row["error"] = r["error"]
@@ -118,6 +128,7 @@ def make_blueprint(core):
                 row["commit"] = r["head"].get("short") or r["head"].get("sha")
             repos.append(row)
         out["summary"]["by_severity"] = {k: n for k, n in by_sev.items() if n}
+        out["summary"]["misconfig_by_severity"] = {k: n for k, n in mc_sev.items() if n}
         out["repos"] = repos
         out["options"] = rep.get("opts", {})
 
@@ -169,11 +180,12 @@ def make_blueprint(core):
         opts = {
             "osv": flag(body, "osv", True),
             "secrets": flag(body, "secrets", True),
+            "misconfig": flag(body, "misconfig", False),
             "redact": not flag(body, "show_secrets", False),
             "token": None,
         }
-        if not (opts["osv"] or opts["secrets"]):
-            raise ApiError(400, "'osv' and 'secrets' are both false: nothing to scan for")
+        if not (opts["osv"] or opts["secrets"] or opts["misconfig"]):
+            raise ApiError(400, "'osv', 'secrets' and 'misconfig' are all false: nothing to scan for")
         git_token = body.get("git_token")
         if git_token is not None:
             if not isinstance(git_token, str):
@@ -271,7 +283,16 @@ def openapi_spec(server):
         "type": "object",
         "properties": {
             **{k: {"type": "integer"} for k in SUMMARY_KEYS},
-            "by_severity": {"type": "object", "additionalProperties": {"type": "integer"}},
+            "by_severity": {
+                "type": "object",
+                "additionalProperties": {"type": "integer"},
+                "description": "Dependency vulnerabilities per severity",
+            },
+            "misconfig_by_severity": {
+                "type": "object",
+                "additionalProperties": {"type": "integer"},
+                "description": "Trivy misconfigurations per severity (not counted in vulns or by_severity)",
+            },
         },
     }
     return {
@@ -279,7 +300,9 @@ def openapi_spec(server):
         "info": {
             "title": "CVE & Secrets Scanner API",
             "version": "1.0.0",
-            "description": "Scan local repo folders or https git URLs with OSV-Scanner and Gitleaks. "
+            "description": "Scan local repo folders or https git URLs with OSV-Scanner (dependency CVEs), "
+            "Gitleaks (secrets) and, on request, Trivy (misconfigurations in Dockerfile, Kubernetes, "
+            "Terraform, Helm, CloudFormation and other IaC files). "
             "Paths take the same forms as the GUI: a host path inside a shared folder (see /health 'roots'), "
             "a container path such as /repos/x, or a path relative to the repos folder.",
         },
@@ -303,6 +326,12 @@ def openapi_spec(server):
                             "type": "boolean",
                             "default": True,
                             "description": "Secrets in git history",
+                        },
+                        "misconfig": {
+                            "type": "boolean",
+                            "default": False,
+                            "description": "IaC misconfigurations with Trivy (Dockerfile, Kubernetes, "
+                            "Terraform, Helm, CloudFormation ...)",
                         },
                         "expand": {
                             "type": "boolean",

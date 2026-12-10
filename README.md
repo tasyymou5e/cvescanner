@@ -4,6 +4,7 @@ One Docker container with a web GUI that runs:
 
 - **OSV-Scanner** – dependency CVEs, with the fixed version and a per-package upgrade plan
 - **Gitleaks** – secrets anywhere in the Git commit history (redacted by default)
+- **Trivy** – misconfiguration (IaC) checks for Dockerfile, Kubernetes, Terraform, Helm, CloudFormation and more
 
 ## Install with Claude Code
 
@@ -97,6 +98,14 @@ To use a real certificate instead, mount it and set `TLS_CERT` and `TLS_KEY` to 
   `UPLOAD_FILE_MAX_MB` (default 100, e.g. disk images) are skipped, and Gitleaks skips them in local folders too. Limit
   `UPLOAD_MAX_MB` (default 4096).
 
+### Scan options
+
+- **Dependency CVEs (OSV-Scanner)**, **Secrets (Gitleaks)** and **Misconfigurations (Trivy)** can each be turned off
+  under Options.
+- **Misconfigurations (Trivy)** is ticked by default in the GUI. Untick it to skip the IaC checks for that scan.
+- In the API, the `misconfig` option is `false` by default (so existing scripts behave as before); send
+  `"misconfig": true` to turn it on. `scan-api.ps1 -Misconfig` does that for you.
+
 ### Remote repositories
 
 - **Sign in to a Git host** (GitHub, GitHub Enterprise, GitLab, Gitea/Forgejo, or any https host) with your username and a
@@ -129,24 +138,100 @@ and fixed versions, the full CVE record (description, NVD and CNA CVSS vectors, 
 the advisory text and its references, plus ASD STIG checks APSC-DV-002630 (patching) and APSC-DV-003110
 (embedded credentials). `/cve?id=CVE-…` looks up any CVE in the local data.
 
+## Reports
+
+With Trivy on, the report summary has a **Misconfigs (crit / high)** tile that counts
+the findings (critical/high shown separately) and each repo gets a **Misconfigurations (Trivy)** section: check ID and title,
+severity, file and line, the message, how to fix it and a link to the check's documentation. Trivy's `MEDIUM` is shown as
+`MODERATE` to match the CVE severities. Misconfigurations are counted on their own and never added to the CVE totals.
+
+- A critical or high misconfiguration raises the repo's risk in the executive summary to at least **HIGH**; any other
+  misconfiguration keeps it from showing **PASS**.
+- **Export CSV** on the Reports page has **Misconfigs** and **Misconfigs Critical/High** columns.
+- The report shows how many inline `trivy:ignore` comments were found in the scanned files (see [Trivy](#trivy)).
+- Reports from before Trivy was added still open; they simply have no misconfiguration data.
+
+## Trivy
+
+The image installs **Trivy v0.77.0** for misconfiguration scanning only (no Trivy vulnerability, licence, secret or SBOM
+scanning: OSV-Scanner covers dependencies and Gitleaks stays the only secret scanner).
+
+### Why this version
+
+- In March 2026 Trivy's release pipeline was compromised: v0.69.4, v0.69.5 and v0.69.6 were malicious, and the
+  `aquasecurity/trivy-action` and `aquasecurity/setup-trivy` tags were repointed. Those releases must never be used.
+- 0.71.0, 0.71.1 and 0.72.0 fixed path-traversal bugs, so nothing older than 0.72.0 is accepted.
+- 0.77.0 is a release made after both; verify any release's signature before pinning it (see below).
+
+The `Dockerfile` pins the release by SHA-256 per architecture and the build fails on any mismatch:
+
+| Arch    | `trivy_0.77.0_Linux-*.tar.gz` SHA-256                              |
+| ------- | ------------------------------------------------------------------ |
+| `amd64` | `c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6` |
+| `arm64` | `fd74c0251b136a68532f1cdbe38c3a52c2da1b4f11b0b81f643babfbc36ca595` |
+
+It also refuses to build with 0.69.4–0.69.6 or anything below 0.72.0. Never install `latest`, the `install.sh` script,
+or the GitHub Action by tag.
+
+### Bumping Trivy
+
+1. Download the release archives and their `.sigstore.json` bundles from the
+   [Trivy releases](https://github.com/aquasecurity/trivy/releases) page and verify each signature:
+
+   ```powershell
+   cosign verify-blob trivy_<VER>_Linux-64bit.tar.gz `
+     --bundle trivy_<VER>_Linux-64bit.tar.gz.sigstore.json `
+     --certificate-oidc-issuer https://token.actions.githubusercontent.com `
+     --certificate-identity "https://github.com/aquasecurity/trivy/.github/workflows/reusable-release.yaml@refs/tags/v<VER>"
+   ```
+
+   and check the asset against GitHub's release attestation:
+
+   ```powershell
+   gh release verify-asset v<VER> trivy_<VER>_Linux-64bit.tar.gz -R aquasecurity/trivy
+   ```
+
+   Repeat for `trivy_<VER>_Linux-ARM64.tar.gz`.
+
+2. Update the three `ARG`s in the `Dockerfile`: `TRIVY_VERSION`, `TRIVY_SHA256_AMD64` and `TRIVY_SHA256_ARM64`
+   (`Get-FileHash -Algorithm SHA256 <file>`).
+3. Rebuild: `.\start.ps1 -Build` (or `docker compose up -d --build`). The version appears in `/api/v1/health` and in reports.
+
+### How scans run
+
+- **Offline:** only the checks embedded in the signed binary are used. No checks bundle is downloaded, and any cached
+  policy folder is deleted before each scan.
+- **No secrets in its environment:** Trivy runs with an allowlisted environment, so the scanner's tokens and passwords
+  are not visible to it.
+- **No remote fetches:** it runs behind a dead proxy, so Terraform remote modules are not downloaded.
+- **No repo config:** it runs from an empty working folder, so a `trivy.yaml` or `.trivyignore` in the scanned repo is
+  not read.
+- **No code in reports:** code snippets are never copied into reports, and are removed from the raw Trivy output when
+  secrets are redacted.
+- **Known gap:** inline `#trivy:ignore:<id>` comments in scanned files suppress findings and cannot be turned off. The
+  report shows how many were found so they can be reviewed.
+
 ## API
 
 A JSON API at `/api/v1` starts scans from scripts and CI; the **API** page in the GUI has the details and examples, and
 `/api/v1/openapi.json` describes it (OpenAPI 3.1). Calls send `Authorization: Bearer <SCANNER_API_TOKEN>`; `start.ps1`
 creates the token in `.env` if it is missing and shows it once. Scans take the same paths as the scan page and appear under Reports.
 
-| Call                            | Does                                                                                         |
-| ------------------------------- | -------------------------------------------------------------------------------------------- |
-| `POST /api/v1/scans`            | `{"path": "C:/Code/myrepo"}` (or `paths`, `url`, `urls`; `osv`, `secrets`, `expand`, `wait`) |
-| `GET /api/v1/scans/<id>`        | Status, totals, counts per severity, a line per repo, report links                           |
-| `GET /api/v1/scans/<id>/report` | Every finding (`report.json`)                                                                |
-| `GET /api/v1/scans`             | All scans, newest first                                                                      |
-| `DELETE /api/v1/scans/<id>`     | Delete a finished scan                                                                       |
-| `GET /api/v1/health`            | Tool versions, queue, folders that can be scanned                                            |
+| Call                            | Does                                                                                                      |
+| ------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `POST /api/v1/scans`            | `{"path": "C:/Code/myrepo"}` (or `paths`, `url`, `urls`; `osv`, `secrets`, `misconfig`, `expand`, `wait`) |
+| `GET /api/v1/scans/<id>`        | Status, totals, counts per severity, a line per repo, report links                                        |
+| `GET /api/v1/scans/<id>/report` | Every finding (`report.json`)                                                                             |
+| `GET /api/v1/scans`             | All scans, newest first                                                                                   |
+| `DELETE /api/v1/scans/<id>`     | Delete a finished scan                                                                                    |
+| `GET /api/v1/health`            | Tool versions, queue, folders that can be scanned                                                         |
+
+`misconfig` (Trivy) defaults to `false` in the API; the totals then include `misconfigs` and `misconfig_critical_high`.
 
 `scan-api.ps1` wraps it: `.\scan-api.ps1 -Path C:\Code\myrepo -FailOn high, secrets` waits for the scan, prints the
 summary and exits 1 if a critical/high CVE or a secret was found (`-NoWait`, `-OutFile report.json`, `-Url` for another PC).
-It trusts `certs\cvescanner.crt` for its own calls only.
+Add `-Misconfig` to run Trivy too, and `-FailOn misconfig` to exit 1 on any critical/high misconfiguration
+(e.g. `-Misconfig -FailOn high, secrets, misconfig`). It trusts `certs\cvescanner.crt` for its own calls only.
 
 ## CLI (no Docker)
 

@@ -34,13 +34,16 @@ pre.log{white-space:pre;overflow-x:auto}
 <div class="card">
   <h2>From PowerShell</h2>
   <p><code>scan-api.ps1</code> in the scanner folder reads the token from <code>.env</code>, trusts <code>certs\cvescanner.crt</code> for its own calls,
-    waits for the scan and prints the summary. With <code>-FailOn</code> it exits 1 when findings reach that level, for CI.</p>
+    waits for the scan and prints the summary. With <code>-FailOn</code> it exits 1 when findings reach that level, for CI:
+    <code>critical</code>, <code>high</code>, <code>kev</code>, <code>secrets</code>, <code>misconfig</code> (any critical/high misconfiguration)
+    or <code>any</code> (any vulnerability, secret or misconfiguration). <code>-Misconfig</code> adds the Trivy misconfiguration check.</p>
 <pre class="log">.\scan-api.ps1 -Path {{ example_root.rstrip("/") }}/myrepo
 .\scan-api.ps1 -Path {{ example_root.rstrip("/") }}/myrepo -Url {{ base }} -FailOn high
+.\scan-api.ps1 -Path {{ example_root.rstrip("/") }}/infra -Misconfig -FailOn misconfig   # Dockerfile, Kubernetes, Terraform ...
 .\scan-api.ps1 -Path {{ example_root.rstrip("/") }}/code -NoWait      # start it and return the id</pre>
   <p>Or call it directly:</p>
 <pre class="log">$h = @{ Authorization = "Bearer $env:SCANNER_API_TOKEN" }
-$body = @{ path = "{{ example_root.rstrip("/") }}/myrepo"; wait = 600 } | ConvertTo-Json
+$body = @{ path = "{{ example_root.rstrip("/") }}/myrepo"; misconfig = $true; wait = 600 } | ConvertTo-Json
 $scan = Invoke-RestMethod -Method Post -Uri {{ base }}/api/v1/scans -Headers $h -ContentType application/json -Body $body
 $scan.status; $scan.summary</pre>
 </div>
@@ -61,16 +64,21 @@ curl --cacert certs/cvescanner.crt -H "Authorization: Bearer $SCANNER_API_TOKEN"
     <tr><td>GET /api/v1/health</td><td>Status, tool versions, running and queued scans, and the folders that can be scanned.</td></tr>
     <tr><td>POST /api/v1/scans</td><td>Start a scan. JSON body:
       <code>path</code> or <code>paths</code> (folders), and/or <code>url</code> or <code>urls</code> (https git URLs);
-      <code>osv</code> and <code>secrets</code> (default true), <code>expand</code> (default true), <code>show_secrets</code> (default false),
+      <code>osv</code> and <code>secrets</code> (default true), <code>misconfig</code> (default false: Trivy check of Dockerfile, Kubernetes,
+      Terraform, Helm, CloudFormation and other IaC files), <code>expand</code> (default true), <code>show_secrets</code> (default false),
       <code>git_token</code> (for a private https repo), <code>wait</code> (seconds to wait for the result, up to {{ wait_max }}).
       Answers <b>202</b> with the scan id while it runs, or <b>200</b> with the results if it finished within <code>wait</code>.</td></tr>
     <tr><td>GET /api/v1/scans</td><td>Every scan, newest first: status and totals. <code>?limit=20</code> for the latest ones.</td></tr>
     <tr><td>GET /api/v1/scans/&lt;id&gt;</td><td>Status (<code>queued</code>, <code>running</code>, <code>done</code>, <code>error</code>), the last log lines, and when done:
-      totals, counts per severity, a line per repo, and links to the HTML, PDF and JSON reports.</td></tr>
+      totals, counts per severity (<code>by_severity</code> for vulnerabilities, <code>misconfig_by_severity</code> for misconfigurations),
+      a line per repo, and links to the HTML, PDF and JSON reports.</td></tr>
     <tr><td>GET /api/v1/scans/&lt;id&gt;/report</td><td>The full report with every finding (the same <code>report.json</code> the Reports page offers).</td></tr>
     <tr><td>DELETE /api/v1/scans/&lt;id&gt;</td><td>Delete a finished scan and its report.</td></tr>
     <tr><td>GET /api/v1/openapi.json</td><td>The OpenAPI description, for Postman, Swagger UI or code generators.</td></tr>
   </table>
+  <p>Summary totals: <code>repos</code>, <code>vulns</code>, <code>critical_high</code>, <code>kev</code>, <code>secrets</code>,
+    <code>misconfigs</code> and <code>misconfig_critical_high</code>. Misconfigurations are counted on their own, never in
+    <code>vulns</code>, <code>critical_high</code> or <code>by_severity</code>; scans that did not check for them report 0.</p>
   <p class="muted">Errors come back as <code>{"error": "..."}</code> with 400 (bad body or path), 401 (token), 404 (no such scan) or 409 (still running).</p>
 </div>
 
@@ -82,8 +90,11 @@ curl --cacert certs/cvescanner.crt -H "Authorization: Bearer $SCANNER_API_TOKEN"
   "started": "2026-12-04T10:15:00", "finished": "2026-12-04T10:16:12",
   "targets": ["myrepo"],
   "summary": {"repos": 1, "vulns": 7, "critical_high": 2, "kev": 0, "secrets": 1,
-              "by_severity": {"CRITICAL": 1, "HIGH": 1, "MODERATE": 5}},
-  "repos": [{"name": "myrepo", "path": "/repos/myrepo", "vulns": 7, "critical_high": 2, "kev": 0, "secrets": 1, "commit": "9f3c2e1"}],
+              "misconfigs": 3, "misconfig_critical_high": 1,
+              "by_severity": {"CRITICAL": 1, "HIGH": 1, "MODERATE": 5},
+              "misconfig_by_severity": {"HIGH": 1, "LOW": 2}},
+  "repos": [{"name": "myrepo", "path": "/repos/myrepo", "vulns": 7, "critical_high": 2, "kev": 0, "secrets": 1,
+             "misconfigs": 3, "misconfig_critical_high": 1, "misconfig_status": "ok", "commit": "9f3c2e1"}],
   "links": {"view": "{{ base }}/report/20261204-101500-a1b2c3", "pdf": "...", "html": "...", "json": "...", "report": "..."}
 }</pre>
 </div>

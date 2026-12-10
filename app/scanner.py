@@ -1,15 +1,17 @@
-"""Runs OSV-Scanner and Gitleaks against one repo and normalises the results."""
+"""Runs OSV-Scanner, Gitleaks and Trivy (misconfig only) against one repo and normalises the results."""
 
 import json
 import os
 import re
+import shutil
 import subprocess
+import tempfile
 
 SEV_ORDER = {"CRITICAL": 0, "HIGH": 1, "MODERATE": 2, "MEDIUM": 2, "LOW": 3, "UNKNOWN": 4}
 
 
-def _run(cmd, cwd=None, timeout=1800):
-    p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout)
+def _run(cmd, cwd=None, timeout=1800, env=None):
+    p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout, env=env)
     return p.returncode, (p.stdout or "") + (p.stderr or "")
 
 
@@ -215,7 +217,171 @@ def scan_secrets(path, out_file, redact=True):
     return "ok", findings, log, mode
 
 
-def scan_repo(name, path, work_dir, redact=True, do_osv=True, do_secrets=True):
+_DEAD_PROXY = "http://127.0.0.1:9"
+_IGNORE_SKIP_DIRS = {".git", "node_modules", ".terraform", "vendor", "__pycache__", ".venv", "venv"}
+_IGNORE_MAX_FILES = 20000
+_IGNORE_MAX_BYTES = 1024 * 1024
+
+
+def _count_trivy_ignores(path):
+    """Count inline 'trivy:ignore' comments; Trivy always honours them, so the report shows how many."""
+    total = files = 0
+    try:
+        for root, dirs, names in os.walk(path):
+            dirs[:] = [
+                d for d in dirs if d not in _IGNORE_SKIP_DIRS and not os.path.islink(os.path.join(root, d))
+            ]
+            for n in names:
+                files += 1
+                if files > _IGNORE_MAX_FILES:
+                    return total
+                fp = os.path.join(root, n)
+                try:
+                    if os.path.islink(fp) or os.path.getsize(fp) > _IGNORE_MAX_BYTES:
+                        continue
+                    with open(fp, "rb") as f:
+                        data = f.read()
+                except OSError:
+                    continue
+                if b"\0" in data[:8192]:  # binary
+                    continue
+                total += data.count(b"trivy:ignore")
+    except OSError:
+        pass
+    return total
+
+
+def _misconfig_severity(sev):
+    sev = (sev or "").upper()
+    if sev == "MEDIUM":
+        return "MODERATE"
+    return sev if sev in SEV_ORDER else "UNKNOWN"
+
+
+def scan_misconfig(path, out_file, redact=True):
+    """Trivy IaC misconfiguration scan (Dockerfile, Kubernetes, Terraform, Helm, CloudFormation...).
+
+    Returns (status, findings, log, trivy_ignores)."""
+    cache = os.environ.get("TRIVY_CACHE_DIR", "/data/trivy")
+    # With --skip-check-update a cached, unsigned checks bundle would replace the signed embedded checks
+    policy = os.path.join(cache, "policy")
+    if os.path.isdir(policy):
+        shutil.rmtree(policy, ignore_errors=True)
+    # Allowlist only: os.environ holds SCANNER_PASSWORD / SCANNER_API_TOKEN
+    env = {
+        "PATH": os.environ.get("PATH", ""),
+        "HOME": os.environ.get("HOME", "/tmp"),
+        "TRIVY_CACHE_DIR": cache,
+        "TRIVY_NO_PROGRESS": "true",
+        "TRIVY_DISABLE_TELEMETRY": "true",
+        "TRIVY_SKIP_CHECK_UPDATE": "true",
+        # --offline-scan does not stop Terraform remote module downloads; a dead proxy does
+        "HTTP_PROXY": _DEAD_PROXY,
+        "HTTPS_PROXY": _DEAD_PROXY,
+        "ALL_PROXY": _DEAD_PROXY,
+        "http_proxy": _DEAD_PROXY,
+        "https_proxy": _DEAD_PROXY,
+        "all_proxy": _DEAD_PROXY,
+        "NO_PROXY": "",
+        "no_proxy": "",
+        "GIT_ALLOW_PROTOCOL": "file",
+        "GIT_TERMINAL_PROMPT": "0",
+    }
+    # Empty cwd so no trivy.yaml / .trivyignore is picked up from it
+    tmp = tempfile.mkdtemp(prefix="trivy-")
+    # Explicit empty config and ignore files (Trivy refuses a missing --config file)
+    for empty in ("none.yaml", "none.ignore"):
+        open(os.path.join(tmp, empty), "w").close()
+    cmd = [
+        "trivy",
+        "fs",
+        "--format",
+        "json",
+        "--output",
+        out_file,
+        "--scanners",
+        "misconfig",
+        "--cache-dir",
+        cache,
+        "--cache-backend",
+        "memory",
+        "--skip-db-update",
+        "--skip-java-db-update",
+        "--skip-check-update",
+        "--skip-version-check",
+        "--disable-telemetry",
+        "--offline-scan",
+        "--config",
+        os.path.join(tmp, "none.yaml"),
+        "--ignorefile",
+        os.path.join(tmp, "none.ignore"),
+        "--timeout",
+        "15m",
+        path,
+    ]
+    try:
+        try:
+            if os.path.exists(out_file):
+                os.remove(out_file)
+            code, log = _run(cmd, cwd=tmp, timeout=960, env=env)
+        except subprocess.TimeoutExpired:
+            return "error: timed out", [], "trivy timed out after 960s", 0
+        except FileNotFoundError:
+            return "error: trivy not installed", [], "trivy binary not found on PATH", 0
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    data = None
+    if code == 0:
+        try:
+            with open(out_file, encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            data = None
+    if not isinstance(data, dict):
+        if redact and os.path.exists(out_file):  # never leave an unredacted partial report behind
+            os.remove(out_file)
+        return "error", [], log, 0
+
+    findings = []
+    for res in data.get("Results") or []:
+        target = (res.get("Target") or "").replace("\\", "/")
+        if target.startswith(path):
+            target = target[len(path) :]
+        target = target.lstrip("/")
+        for m in res.get("Misconfigurations") or []:
+            cause = m.get("CauseMetadata") or {}
+            if redact:
+                # Code snippets can contain credentials; the raw JSON is downloadable from the report
+                cause.pop("Code", None)
+                cause.pop("RenderedCause", None)
+            if m.get("Status") != "FAIL":
+                continue
+            refs = [r for r in (m.get("References") or []) if r]
+            findings.append(
+                {
+                    "id": m.get("ID") or m.get("AVDID") or m.get("LongID") or "",
+                    "title": m.get("Title") or "",
+                    "severity": _misconfig_severity(m.get("Severity")),
+                    "message": m.get("Message") or "",
+                    "resolution": m.get("Resolution") or "",
+                    "type": res.get("Type") or "",
+                    "file": target,
+                    "line": cause.get("StartLine") or None,
+                    "end_line": cause.get("EndLine") or None,
+                    "url": m.get("PrimaryURL") or (refs[0] if refs else ""),
+                }
+            )
+    if redact:
+        try:
+            with open(out_file, "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=2)
+        except OSError:
+            pass
+    findings.sort(key=lambda f: (SEV_ORDER.get(f["severity"], 9), f["file"], f["line"] or 0))
+    return "ok", findings, log, _count_trivy_ignores(path)
+
+
+def scan_repo(name, path, work_dir, redact=True, do_osv=True, do_secrets=True, do_misconfig=False):
     os.makedirs(work_dir, exist_ok=True)
     safe = re.sub(r"[^A-Za-z0-9._-]", "_", name)
     result = {"name": name, "path": path, "git": is_git_repo(path)}
@@ -231,6 +397,22 @@ def scan_repo(name, path, work_dir, redact=True, do_osv=True, do_secrets=True):
         )
     else:
         result.update(secrets_status="skipped", secrets=[], secrets_log="")
+    if do_misconfig:
+        st, f, log, ignores = scan_misconfig(path, os.path.join(work_dir, f"{safe}-trivy.json"), redact)
+        mcounts = {}
+        for m in f:
+            mcounts[m["severity"]] = mcounts.get(m["severity"], 0) + 1
+        result.update(
+            misconfig_status=st,
+            misconfigs=f,
+            misconfig_log=log[-4000:],
+            misconfig_counts=dict(sorted(mcounts.items(), key=lambda kv: SEV_ORDER.get(kv[0], 9))),
+            trivy_ignores=ignores,
+        )
+    else:
+        result.update(
+            misconfig_status="skipped", misconfigs=[], misconfig_log="", misconfig_counts={}, trivy_ignores=0
+        )
     counts = {}
     for v in result["vulns"]:
         counts[v["severity"]] = counts.get(v["severity"], 0) + 1

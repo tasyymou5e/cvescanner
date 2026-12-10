@@ -89,6 +89,7 @@
   <h2>Options</h2>
   <label><input type="checkbox" name="osv" checked> Dependency CVEs (OSV-Scanner)</label> &nbsp;
   <label><input type="checkbox" name="secrets" checked> Secrets in Git history (Gitleaks)</label> &nbsp;
+  <label><input type="checkbox" name="misconfig" checked> Misconfigurations (Trivy: Dockerfile, Kubernetes, Terraform, Helm)</label> &nbsp;
   <label><input type="checkbox" name="show_secrets"> Show secret values in report (default: redacted)</label><br>
   <input type="hidden" name="expand_set" value="1">
   <label><input type="checkbox" name="expand" id="expand" checked> Expand plain folders into the git repos inside them (otherwise scan the folder as one)</label>
@@ -136,10 +137,10 @@
   <p class="muted" style="margin-top:-6px">Start scans from scripts and CI jobs and get the results as JSON. API scans queue with the ones
     started here and show up under Recent reports. Token: {% if api_token_set %}<span class="ok">set</span>{% else %}<span class="bad">not set</span>{% endif %}
     (<code>SCANNER_API_TOKEN</code> in <code>.env</code>).</p>
-<pre class="log">.\scan-api.ps1 -Path {{ roots[0].label.rstrip("/") if roots else "C:/Code" }}/myrepo -FailOn high, secrets
+<pre class="log">.\scan-api.ps1 -Path {{ roots[0].label.rstrip("/") if roots else "C:/Code" }}/myrepo -Misconfig -FailOn high, secrets, misconfig
 
 POST {{ request.host_url }}api/v1/scans   Authorization: Bearer &lt;token&gt;
-     {"path": "{{ roots[0].label.rstrip("/") if roots else "C:/Code" }}/myrepo", "wait": 600}</pre>
+     {"path": "{{ roots[0].label.rstrip("/") if roots else "C:/Code" }}/myrepo", "misconfig": true, "wait": 600}</pre>
   <p style="margin:10px 0 0"><a href="/api">Endpoints, examples and token setup</a> &middot;
     <a href="/api/v1/openapi.json">OpenAPI spec</a></p>
 </div>

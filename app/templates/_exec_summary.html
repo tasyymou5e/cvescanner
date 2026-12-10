@@ -1,9 +1,14 @@
 {# Executive summary: first page of the PDF export #}
 {% set SEVS = ["CRITICAL", "HIGH", "MODERATE", "LOW", "UNKNOWN"] %}
 {% set ns = namespace(sev={}, fixable=0, nofix=0, kev=[], crit=[], secrets=0, in_head=0,
-                      stig_open=0, stig_cat1=0, pkgs=0, upgrades=[], rows=[]) %}
+                      stig_open=0, stig_cat1=0, pkgs=0, upgrades=[], rows=[],
+                      mc=0, mc_ch=0, mc_run=false) %}
 {% for r in results if not r.error %}
   {% set rs = namespace(stig=0) %}
+  {% set mcs = r.misconfigs or [] %}
+  {% set mc_ch = mcs|selectattr("severity", "in", ["CRITICAL", "HIGH"])|list|length %}
+  {% set ns.mc = ns.mc + mcs|length %}{% set ns.mc_ch = ns.mc_ch + mc_ch %}
+  {% if r.misconfig_status is defined and r.misconfig_status != "skipped" %}{% set ns.mc_run = true %}{% endif %}
   {% for v in r.vulns %}
     {% set _ = ns.sev.update({v.severity: ns.sev.get(v.severity, 0) + 1}) %}
     {% if v.fixed %}{% set ns.fixable = ns.fixable + 1 %}{% else %}{% set ns.nofix = ns.nofix + 1 %}{% endif %}
@@ -19,9 +24,9 @@
   {% for p in r.plan or [] %}{% set ns.upgrades = ns.upgrades + [(r, p)] %}{% endfor %}
   {% set sc = r.sev_counts or {} %}
   {% if r.kev_count or sc.get("CRITICAL") or r.secrets %}{% set risk = "CRITICAL" %}
-  {% elif sc.get("HIGH") %}{% set risk = "HIGH" %}{% elif sc.get("MODERATE") %}{% set risk = "MODERATE" %}
-  {% elif sc.get("LOW") or sc.get("UNKNOWN") %}{% set risk = "LOW" %}{% else %}{% set risk = "PASS" %}{% endif %}
-  {% set ns.rows = ns.rows + [(r, risk, rs.stig)] %}
+  {% elif sc.get("HIGH") or mc_ch %}{% set risk = "HIGH" %}{% elif sc.get("MODERATE") %}{% set risk = "MODERATE" %}
+  {% elif sc.get("LOW") or sc.get("UNKNOWN") or mcs %}{% set risk = "LOW" %}{% else %}{% set risk = "PASS" %}{% endif %}
+  {% set ns.rows = ns.rows + [(r, risk, rs.stig, mcs|length, mc_ch)] %}
 {% endfor %}
 {% set risks = ns.rows|map(attribute=1)|list %}
 {% set overall = (SEVS + ["PASS"])|select("in", risks)|first if risks else "PASS" %}
@@ -41,13 +46,14 @@
 
   <p class="exec-lead">
   {% if overall == "PASS" %}
-    No known vulnerable dependencies or committed secrets were found.
+    No known vulnerable dependencies{{ ", infrastructure-as-code misconfigurations" if ns.mc_run }} or committed secrets were found.
   {% else %}
-    The scan found <b>{{ total }}</b> known vulnerabilit{{ "y" if total == 1 else "ies" }} across <b>{{ ns.pkgs }}</b> dependenc{{ "y" if ns.pkgs == 1 else "ies" }}
+    {% if total or not ns.mc %}The scan found <b>{{ total }}</b> known vulnerabilit{{ "y" if total == 1 else "ies" }} across <b>{{ ns.pkgs }}</b> dependenc{{ "y" if ns.pkgs == 1 else "ies" }}
     ({{ ns.sev.get("CRITICAL", 0) }} critical, {{ ns.sev.get("HIGH", 0) }} high){% if ns.kev %},
-    <b class="bad">{{ ns.kev|length }} of which {{ "is" if ns.kev|length == 1 else "are" }} actively exploited</b> according to the CISA Known Exploited Vulnerabilities catalog{% set rw = ns.kev|selectattr("1.kev_ransomware")|list|length %}{% if rw %}, <b class="bad">{{ rw }} known to be used in ransomware campaigns</b>{% endif %}{% endif %}.
+    <b class="bad">{{ ns.kev|length }} of which {{ "is" if ns.kev|length == 1 else "are" }} actively exploited</b> according to the CISA Known Exploited Vulnerabilities catalog{% set rw = ns.kev|selectattr("1.kev_ransomware")|list|length %}{% if rw %}, <b class="bad">{{ rw }} known to be used in ransomware campaigns</b>{% endif %}{% endif %}.{% endif %}
     {% if total %}{{ ns.fixable }} ({{ (100 * ns.fixable / total)|round|int }}%) can be fixed by upgrading to a published version.{% endif %}
     {% if ns.secrets %}<b class="bad">{{ ns.secrets }} secret{{ "s" if ns.secrets != 1 }}</b> {{ "was" if ns.secrets == 1 else "were" }} found in Git history{% if ns.in_head %} ({{ ns.in_head }} still in the current code){% endif %} and must be rotated.{% endif %}
+    {% if ns.mc %}Trivy found <b{{ ' class="bad"'|safe if ns.mc_ch }}>{{ ns.mc }} infrastructure-as-code misconfiguration{{ "s" if ns.mc != 1 }}</b>{% if ns.mc_ch %} ({{ ns.mc_ch }} critical/high){% endif %}.{% endif %}
     {% if ns.stig_open %}{{ ns.stig_open }} DISA ASD STIG check{{ "s are" if ns.stig_open != 1 else " is" }} open{% if ns.stig_cat1 %}, including {{ ns.stig_cat1 }} CAT I{% endif %}.{% endif %}
   {% endif %}
   {% if errors %}<br><span class="bad">{{ errors|length }} repositor{{ "y" if errors|length == 1 else "ies" }} could not be scanned.</span>{% endif %}
@@ -59,6 +65,7 @@
     <td><span>Actively exploited (KEV)</span><b class="{{ 'bad' if ns.kev else 'ok' }}">{{ ns.kev|length }}</b></td>
     <td><span>Fix available</span><b>{{ ns.fixable }}<small> / {{ total }}</small></b></td>
     <td><span>Secrets in history</span><b class="{{ 'bad' if ns.secrets else 'ok' }}">{{ ns.secrets }}</b></td>
+    <td><span>Misconfigs (crit / high)</span>{% if ns.mc_run %}<b class="{{ 'bad' if ns.mc_ch else ('ok' if not ns.mc else '') }}">{{ ns.mc }}<small> / {{ ns.mc_ch }}</small></b>{% else %}<b class="muted">&ndash;<small> not run</small></b>{% endif %}</td>
     <td><span>STIG checks open</span><b class="{{ 'bad' if ns.stig_open else 'ok' }}">{{ ns.stig_open }}</b></td>
   </tr></table>
 
@@ -78,7 +85,9 @@
       {% for r, p in ns.upgrades if not p.kev and p.worst in ("CRITICAL", "HIGH") %}{% set _ = others.append((r, p)) %}{% endfor %}
       {% for r, p in others[:6] %}<li><b>Upgrade {{ p.package }}</b> {{ p.version }} &rarr; {% if p.target %}<span class="fix">{{ p.target }}</span>{% else %}<span class="nofix">no fix yet</span>{% endif %} in {{ r.name }} &mdash; {{ p.count }} issue{{ "s" if p.count != 1 }}, worst <span class="sev {{ p.worst }}">{{ p.worst }}</span></li>{% endfor %}
       {% if others|length > 6 %}<li>Upgrade {{ others|length - 6 }} more critical/high-risk dependenc{{ "y" if others|length - 6 == 1 else "ies" }} (see upgrade plan).</li>{% endif %}
+      {% if ns.mc_ch %}<li><b>Fix {{ ns.mc_ch }} critical/high infrastructure-as-code misconfiguration{{ "s" if ns.mc_ch != 1 }}</b> (Dockerfile, Kubernetes, Terraform, Helm) &mdash; see the Trivy section of each repository.</li>{% endif %}
       {% if ns.nofix %}<li>Review {{ ns.nofix }} vulnerabilit{{ "y" if ns.nofix == 1 else "ies" }} with no published fix: mitigate, replace the dependency, or accept the risk formally.</li>{% endif %}
+      {% if ns.mc > ns.mc_ch %}<li>Review {{ ns.mc - ns.mc_ch }} lower-severity misconfiguration{{ "s" if ns.mc - ns.mc_ch != 1 }} and harden the configuration where practical.</li>{% endif %}
       {% if total %}<li>Then apply the remaining upgrades in the per-repository upgrade plan and re-scan. <span class="muted">(STIG APSC-DV-002630)</span></li>{% endif %}
       {% if overall == "PASS" %}<li>No action needed. Keep scanning on each change.</li>{% endif %}
     </ol>
@@ -103,16 +112,17 @@
 
   {% if ns.rows|length > 1 or errors %}
   <h3>By repository</h3>
-  <table class="exec-repos"><tr><th>Repository</th><th>Risk</th><th>Vulns</th><th>Critical</th><th>High</th><th>KEV</th><th>Secrets</th><th>STIG open</th></tr>
-  {% for r, risk, so in ns.rows %}{% set sc = r.sev_counts or {} %}
+  <table class="exec-repos"><tr><th>Repository</th><th>Risk</th><th>Vulns</th><th>Critical</th><th>High</th><th>KEV</th><th>Secrets</th><th>Misconfigs</th><th>STIG open</th></tr>
+  {% for r, risk, so, mcn, mcch in ns.rows %}{% set sc = r.sev_counts or {} %}
   <tr><td>{{ r.name }}</td><td><span class="sev {{ risk }}">{{ risk }}</span></td><td>{{ r.vulns|length }}</td>
-    <td>{{ sc.get("CRITICAL", 0) }}</td><td>{{ sc.get("HIGH", 0) }}</td><td>{{ r.kev_count or 0 }}</td><td>{{ (r.secrets or [])|length }}</td><td>{{ so }}</td></tr>
+    <td>{{ sc.get("CRITICAL", 0) }}</td><td>{{ sc.get("HIGH", 0) }}</td><td>{{ r.kev_count or 0 }}</td><td>{{ (r.secrets or [])|length }}</td>
+    <td>{% if r.misconfig_status is not defined or r.misconfig_status == "skipped" %}<span class="muted">-</span>{% else %}{{ mcn }}{% if mcch %} <span class="muted">({{ mcch }} crit/high)</span>{% endif %}{% endif %}</td><td>{{ so }}</td></tr>
   {% endfor %}
-  {% for r in errors %}<tr><td>{{ r.name }}</td><td colspan="7" class="bad">not scanned: {{ r.error|truncate(90) }}</td></tr>{% endfor %}
+  {% for r in errors %}<tr><td>{{ r.name }}</td><td colspan="8" class="bad">not scanned: {{ r.error|truncate(90) }}</td></tr>{% endfor %}
   </table>
   {% endif %}
 
-  <p class="exec-foot muted">Sources: OSV-Scanner (osv.dev), Gitleaks, NVD, CVE.org, CISA KEV/SSVC, DISA ASD STIG.
+  <p class="exec-foot muted">Sources: OSV-Scanner (osv.dev), Gitleaks,{% if ns.mc_run %} Trivy{% if tools and tools.get("trivy") %} {{ tools.trivy }}{% endif %} (embedded misconfiguration checks),{% endif %} NVD, CVE.org, CISA KEV/SSVC, DISA ASD STIG.
     Data: {% for k,label in [("nvd","NVD"),("cveorg","CVE.org"),("stig","STIG")] %}{{ label }} {{ feeds[k].version if feeds and feeds.get(k) else "n/a" }}{% if not loop.last %} &middot; {% endif %}{% endfor %}.
     Details for every finding follow on the next pages.</p>
 </section>

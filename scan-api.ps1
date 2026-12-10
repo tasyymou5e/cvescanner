@@ -9,12 +9,17 @@
   .\scan-api.ps1 -Path C:\Code -NoWait                            # start it, print the id, return
   .\scan-api.ps1 -RepoUrl https://github.com/org/repo.git -Url https://192.168.10.200:8443
   .\scan-api.ps1 -Path C:\Code\myrepo -OutFile report.json        # also save every finding
+  .\scan-api.ps1 -Path C:\Code\infra -Misconfig -FailOn misconfig  # Trivy IaC check; exit 1 on critical/high
 
 .NOTES
   The token is -Token, else $env:SCANNER_API_TOKEN, else SCANNER_API_TOKEN in .env next to this script.
   The scanner's own certificate (certs\cvescanner.crt, written by start.ps1) is trusted for these calls only;
   nothing is added to the Windows certificate store.
   Paths are the ones the scan page accepts: a folder inside a shared folder (see GET /api/v1/health).
+  -Misconfig also runs Trivy's misconfiguration check (Dockerfile, Kubernetes, Terraform, Helm, CloudFormation ...).
+  -FailOn misconfig turns -Misconfig on by itself.
+  -FailOn: critical / high = critical (or high) dependency CVEs, kev = known exploited CVEs, secrets = any secret,
+  misconfig = any critical/high misconfiguration, any = any vulnerability, secret or misconfiguration at all.
   Exit codes: 0 = done (and no -FailOn condition met), 1 = a -FailOn condition was met, 2 = error.
 #>
 [CmdletBinding()]
@@ -23,12 +28,13 @@ param(
     [string[]]$RepoUrl,
     [string]$Url,
     [string]$Token,
-    [ValidateSet("any", "critical", "high", "kev", "secrets")]
+    [ValidateSet("any", "critical", "high", "kev", "secrets", "misconfig")]
     [string[]]$FailOn,
     [switch]$NoWait,
     [int]$Timeout = 3600,            # seconds to wait for the scan
     [switch]$SkipOsv,
     [switch]$SkipSecrets,
+    [switch]$Misconfig,              # also check IaC files for misconfigurations with Trivy
     [switch]$NoExpand,               # scan a plain folder as one target instead of the git repos inside it
     [string]$OutFile,                # save the full report (every finding) as JSON
     [string]$CertFile = (Join-Path $PSScriptRoot "certs\cvescanner.crt"),
@@ -115,11 +121,12 @@ $localPaths = foreach ($p in $Path) {
     if (-not $p.StartsWith("/") -and (Test-Path -LiteralPath $p)) { (Resolve-Path -LiteralPath $p).Path } else { $p }
 }
 $body = @{
-    paths   = @($localPaths)
-    urls    = @($RepoUrl | Where-Object { $_ })
-    osv     = -not $SkipOsv
-    secrets = -not $SkipSecrets
-    expand  = -not $NoExpand
+    paths     = @($localPaths)
+    urls      = @($RepoUrl | Where-Object { $_ })
+    osv       = -not $SkipOsv
+    secrets   = -not $SkipSecrets
+    misconfig = [bool]$Misconfig -or ($FailOn -contains "misconfig")
+    expand    = -not $NoExpand
 }
 $scan = (Invoke-Api POST "/api/v1/scans" $body).data
 Write-Host "Scan $($scan.id) started: $($scan.targets -join ', ')"
@@ -145,12 +152,19 @@ if ($scan.status -ne "done" -or -not $scan.summary) {
 }
 
 $s = $scan.summary
-$color = if ($s.critical_high -or $s.secrets) { "Yellow" } else { "Green" }
-Write-Host ("Done in {0:n0} s: {1} repo(s), {2} vulnerabilities ({3} critical/high, {4} known exploited), {5} secret(s)" -f `
-        $sw.Elapsed.TotalSeconds, $s.repos, $s.vulns, $s.critical_high, $s.kev, $s.secrets) -ForegroundColor $color
+$mc = [int]($s.misconfigs ?? 0)
+$mcHigh = [int]($s.misconfig_critical_high ?? 0)
+$color = if ($s.critical_high -or $s.secrets -or $mcHigh) { "Yellow" } else { "Green" }
+Write-Host ("Done in {0:n0} s: {1} repo(s), {2} vulnerabilities ({3} critical/high, {4} known exploited), {5} secret(s), {6} misconfiguration(s) ({7} critical/high)" -f `
+        $sw.Elapsed.TotalSeconds, $s.repos, $s.vulns, $s.critical_high, $s.kev, $s.secrets, $mc, $mcHigh) -ForegroundColor $color
 foreach ($r in $scan.repos) {
     if ($r.error) { Write-Host "  $($r.name): ERROR $($r.error)" -ForegroundColor Red; continue }
-    Write-Host ("  {0}: {1} vulns, {2} critical/high, {3} secrets" -f $r.name, $r.vulns, $r.critical_high, $r.secrets)
+    $line = "  {0}: {1} vulns, {2} critical/high, {3} secrets" -f $r.name, $r.vulns, $r.critical_high, $r.secrets
+    if ($r.misconfig_status -and $r.misconfig_status -ne "skipped") {
+        $line += ", {0} misconfigs ({1} critical/high)" -f ($r.misconfigs ?? 0), ($r.misconfig_critical_high ?? 0)
+        if ($r.misconfig_status -ne "ok") { $line += " [trivy: $($r.misconfig_status)]" }
+    }
+    Write-Host $line
 }
 Write-Host "Report: $($scan.links.view)"
 
@@ -166,11 +180,12 @@ if ($s.by_severity -and $s.by_severity.CRITICAL) { $crit = $s.by_severity.CRITIC
 $hit = @()
 foreach ($f in $FailOn) {
     switch ($f) {
-        "any" { if ($s.vulns -or $s.secrets) { $hit += "findings" } }
+        "any" { if ($s.vulns -or $s.secrets -or $mc) { $hit += "findings" } }
         "critical" { if ($crit) { $hit += "$crit critical" } }
         "high" { if ($s.critical_high) { $hit += "$($s.critical_high) critical/high" } }
         "kev" { if ($s.kev) { $hit += "$($s.kev) known exploited" } }
         "secrets" { if ($s.secrets) { $hit += "$($s.secrets) secret(s)" } }
+        "misconfig" { if ($mcHigh) { $hit += "$mcHigh critical/high misconfiguration(s)" } }
     }
 }
 if ($hit) { Write-Host "Failing: $($hit -join ', ')" -ForegroundColor Red; exit 1 }

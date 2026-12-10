@@ -18,9 +18,9 @@ h2{break-after:avoid}
 .exec-title{font-size:20pt;margin:2px 0}
 .exec-risk{color:#fff;padding:8px 18px;border-radius:6px;text-align:center;min-width:120px}
 .exec-risk span{display:block;font-size:8pt;text-transform:uppercase;letter-spacing:.08em}.exec-risk b{font-size:16pt}
-.exec-risk.PASS{background:var(--ok)}.exec-risk.MODERATE{background:var(--mod)}
+.exec-risk.PASS{background:var(--ok)}.sev.PASS{background:var(--ok)}.exec-risk.MODERATE{background:var(--mod)}
 .exec-lead{font-size:10.5pt;line-height:1.5;margin:10px 0}
-table.exec-kpi td{border:1px solid var(--line);padding:6px 10px;width:16.6%}
+table.exec-kpi td{border:1px solid var(--line);padding:6px 10px;width:14.28%}
 table.exec-kpi span{display:block;font-size:7.5pt;color:#64748b;text-transform:uppercase}
 table.exec-kpi b{font-size:17pt}table.exec-kpi small{font-size:9pt;color:#64748b}
 table.exec-bar{margin:8px 0 2px;table-layout:fixed}table.exec-bar td{color:#fff;font-weight:700;font-size:7.5pt;padding:3px 6px;border:none;white-space:nowrap;overflow:hidden}
@@ -40,17 +40,20 @@ table.exec-top td,table.exec-repos td{padding:3px 5px}.exec-foot{font-size:7.5pt
   <div class="stat"><span class="muted">Critical / High</span><b class="{{ 'bad' if totals.critical_high else 'ok' }}">{{ totals.critical_high }}</b></div>
   <div class="stat"><span class="muted">Known exploited (CISA KEV)</span><b class="{{ 'bad' if totals.kev else 'ok' }}">{{ totals.kev or 0 }}</b></div>
   <div class="stat"><span class="muted">Secrets in history</span><b class="{{ 'bad' if totals.secrets else 'ok' }}">{{ totals.secrets }}</b></div>
+  {% set mc_total, mc_ch = totals.misconfigs|default(0) or 0, totals.misconfig_critical_high|default(0) or 0 %}
+  <div class="stat"><span class="muted">Misconfigs (crit / high)</span><b class="{{ 'bad' if mc_ch else ('ok' if not mc_total else '') }}">{{ mc_total }}{% if mc_total %} <span class="muted" style="font-size:.6em;font-weight:400">({{ mc_ch }})</span>{% endif %}</b></div>
 </div>
 
 {% if results|length > 1 %}
 <div class="card"><h2>Summary</h2>
-<table><tr><th>Repository</th><th>Vulnerabilities</th><th>By severity</th><th>KEV</th><th>Secrets</th></tr>
+<table><tr><th>Repository</th><th>Vulnerabilities</th><th>By severity</th><th>KEV</th><th>Secrets</th><th>Misconfigs</th></tr>
 {% for r in results %}
 <tr><td><a href="#repo-{{ loop.index }}">{{ r.name }}</a></td>
 <td>{% if r.error %}<span class="bad">error</span>{% else %}{{ r.vulns|length }}{% endif %}</td>
 <td>{% for s,c in (r.sev_counts or {}).items() %}<span class="sev {{ s }}">{{ s }} {{ c }}</span> {% endfor %}</td>
 <td class="{{ 'bad' if r.kev_count else 'ok' }}">{{ r.kev_count or 0 }}</td>
-<td class="{{ 'bad' if r.secrets else 'ok' }}">{{ (r.secrets or [])|length }}</td></tr>
+<td class="{{ 'bad' if r.secrets else 'ok' }}">{{ (r.secrets or [])|length }}</td>
+<td>{% if r.misconfig_status is not defined or r.misconfig_status == "skipped" %}<span class="muted">-</span>{% else %}{% set mcn = (r.misconfigs or [])|length %}<span class="{{ 'bad' if (r.misconfigs or [])|selectattr('severity', 'in', ['CRITICAL', 'HIGH'])|list else ('ok' if not mcn else '') }}">{{ mcn }}</span>{% endif %}</td></tr>
 {% endfor %}</table></div>
 {% endif %}
 
@@ -150,6 +153,25 @@ table.exec-top td,table.exec-repos td{padding:3px 5px}.exec-foot{font-size:7.5pt
   {% elif r.secrets_status.startswith('ok') %}<p class="ok">No secrets found.</p>
   {% else %}<p class="muted">{{ r.secrets_status }}</p>{% endif %}
 
+  {% if r.misconfig_status is defined and r.misconfig_status != "skipped" %}{% set mcs = r.misconfigs or [] %}
+  <h3>Misconfigurations (Trivy) ({{ mcs|length }}) <span class="muted" style="font-weight:400;font-size:13px">&mdash; {{ r.misconfig_status }}</span>
+    {% for s,c in (r.misconfig_counts or {}).items() %}<span class="sev {{ s }}">{{ s }} {{ c }}</span> {% endfor %}</h3>
+  {% if mcs %}
+  <p>Infrastructure-as-code settings (Dockerfile, Kubernetes, Terraform, Helm, CloudFormation...) that weaken security. Fix them in the files below.</p>
+  <table><tr><th>Severity</th><th>ID</th><th>Finding</th><th>Type</th><th>File:Line</th><th>Resolution</th></tr>
+  {% for m in mcs %}
+  <tr><td class="nw"><span class="sev {{ m.severity }}">{{ m.severity }}</span></td>
+  <td class="nw">{% if m.url and m.url.startswith(("https://", "http://")) %}<a href="{{ m.url }}" target="_blank" rel="noopener">{{ m.id }}</a>{% else %}{{ m.id }}{% endif %}</td>
+  <td>{{ m.title }}{% if m.message and m.message != m.title %}<br><span class="muted" style="font-size:12px">{{ m.message|truncate(200) if pdf else m.message }}</span>{% endif %}</td>
+  <td>{{ m.type }}</td>
+  <td><code>{{ m.file }}{% if m.line %}:{{ m.line }}{% if m.end_line and m.end_line != m.line %}-{{ m.end_line }}{% endif %}{% endif %}</code></td>
+  <td>{{ m.resolution }}</td></tr>
+  {% endfor %}</table>
+  {% elif r.misconfig_status == "ok" %}<p class="ok">No misconfigurations found.</p>
+  {% else %}<p class="muted">{{ r.misconfig_status }}</p>{% endif %}
+  {% if r.trivy_ignores %}<p class="muted" style="font-size:12px">Inline <code>trivy:ignore</code> comments: {{ r.trivy_ignores }}. Each one hides a finding from this report; review them in the code.</p>{% endif %}
+  {% endif %}
+
   {% if r.stig %}
   <h3>DISA STIG &mdash; {{ r.stig[0].benchmark }} {{ r.stig[0].benchmark_version }}</h3>
   <table><tr><th>Vuln ID</th><th>STIG ID</th><th>CAT</th><th>Rule</th><th>Status</th><th>Evidence</th></tr>
@@ -161,9 +183,11 @@ table.exec-top td,table.exec-repos td{padding:3px 5px}.exec-foot{font-size:7.5pt
   {% endfor %}</table>
   {% endif %}
 
-  {% if r.osv_status.startswith('error') or r.secrets_status.startswith('error') %}
+  {% set mc_err = (r.misconfig_status or "").startswith("error") %}
+  {% if r.osv_status.startswith('error') or r.secrets_status.startswith('error') or mc_err %}
   <details{{ " open" if pdf }}><summary>Tool output</summary><pre class="log">{{ r.osv_log }}
-{{ r.secrets_log }}</pre></details>{% endif %}
+{{ r.secrets_log }}{% if mc_err %}
+{{ r.misconfig_log }}{% endif %}</pre></details>{% endif %}
   {% endif %}
 </div>
 {% endfor %}

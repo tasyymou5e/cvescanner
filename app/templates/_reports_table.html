@@ -10,6 +10,7 @@
       <option value="v">With vulnerabilities</option>
       <option value="ch">With critical / high</option>
       <option value="s">With secrets</option>
+      <option value="mc">With misconfigurations</option>
       <option value="clean">Clean (nothing found)</option>
     </select>
     <label class="repdate">From <input type="date" id="rep-from" aria-label="Started on or after" onchange="repFilter()"></label>
@@ -24,15 +25,16 @@
     <button type="submit" class="secondary danger-out" id="rep-delall" name="all" value="1"
       onclick="return repDelAll()">Delete all ({{ total }})</button></span>
   </div>
-  <table><tr><th class="cb"><input type="checkbox" id="rep-all" title="Select all" aria-label="Select all reports" onchange="repAll(this.checked)"></th>{% for k, label in [("st", "Started"), ("t", "Targets"), ("v", "Vulns"), ("ch", "Crit/High"), ("s", "Secrets")] %}<th class="sortable" data-k="{{ k }}"><button type="button" class="sortbtn" onclick="repSort('{{ k }}')" title="Sort by {{ label }}">{{ label }}</button></th>{% endfor %}<th></th></tr>
+  <table><tr><th class="cb"><input type="checkbox" id="rep-all" title="Select all" aria-label="Select all reports" onchange="repAll(this.checked)"></th>{% for k, label in [("st", "Started"), ("t", "Targets"), ("v", "Vulns"), ("ch", "Crit/High"), ("s", "Secrets"), ("mc", "Misconfigs")] %}<th class="sortable" data-k="{{ k }}"><button type="button" class="sortbtn" onclick="repSort('{{ k }}')" title="Sort by {{ label }}">{{ label }}</button></th>{% endfor %}<th></th></tr>
   {% for r in reports %}
-  <tr class="reprow" data-m="{{ r|tojson|forceescape }}" data-q="{{ (r.started|replace('T',' ')) ~ ' ' ~ r.targets|join(' ') ~ ' ' ~ r.id }}" data-st="{{ r.started or '' }}" data-t="{{ r.targets|join(', ')|lower }}" data-d="{{ (r.started or '')[:10] }}" data-v="{{ r.vulns or 0 }}" data-ch="{{ r.critical_high or 0 }}" data-s="{{ r.secrets or 0 }}">
+  <tr class="reprow" data-m="{{ r|tojson|forceescape }}" data-q="{{ (r.started|replace('T',' ')) ~ ' ' ~ r.targets|join(' ') ~ ' ' ~ r.id }}" data-st="{{ r.started or '' }}" data-t="{{ r.targets|join(', ')|lower }}" data-d="{{ (r.started or '')[:10] }}" data-v="{{ r.vulns or 0 }}" data-ch="{{ r.critical_high or 0 }}" data-s="{{ r.secrets or 0 }}" data-mc="{{ r.misconfigs|default(0) or 0 }}">
       <td class="cb"><input type="checkbox" name="ids" value="{{ r.id }}" aria-label="Select report {{ r.id }}" onchange="repCount()"></td>
       <td>{{ r.started|replace("T"," ") }}</td>
       <td>{{ r.targets|join(", ")|truncate(90) }}</td>
       <td>{{ r.vulns }}</td>
       <td class="{{ 'bad' if r.critical_high else 'ok' }}">{{ r.critical_high }}</td>
       <td class="{{ 'bad' if r.secrets else 'ok' }}">{{ r.secrets }}</td>
+      <td class="{{ 'bad' if r.misconfig_critical_high else ('ok' if not r.misconfigs else '') }}"{% if r.misconfig_critical_high %} title="{{ r.misconfig_critical_high }} critical/high"{% endif %}>{{ r.misconfigs|default(0) or 0 }}</td>
       <td style="white-space:nowrap"><a href="/report/{{ r.id }}">View</a> &middot;
         <a href="/report/{{ r.id }}/report.pdf">PDF</a> &middot;
         <a href="/report/{{ r.id }}/report.html">HTML</a> &middot;
@@ -64,21 +66,21 @@
     if(from&&to&&from>to)[from,to]=[to,from];
     let shown=0;
     document.querySelectorAll('#repform tr.reprow').forEach(r=>{
-      const v=+r.dataset.v,ch=+r.dataset.ch,s=+r.dataset.s,t=r.dataset.q.toLowerCase(),d=r.dataset.d;
-      const ok=q.every(w=>t.includes(w))&&(!from||d>=from)&&(!to||d<=to)&&(!k||(k==='v'&&v>0)||(k==='ch'&&ch>0)||(k==='s'&&s>0)||(k==='clean'&&!v&&!s));
+      const v=+r.dataset.v,ch=+r.dataset.ch,s=+r.dataset.s,mc=+r.dataset.mc,t=r.dataset.q.toLowerCase(),d=r.dataset.d;
+      const ok=q.every(w=>t.includes(w))&&(!from||d>=from)&&(!to||d<=to)&&(!k||(k==='v'&&v>0)||(k==='ch'&&ch>0)||(k==='s'&&s>0)||(k==='mc'&&mc>0)||(k==='clean'&&!v&&!s&&!mc));
       r.hidden=!ok;if(!ok)r.querySelector('input[name=ids]').checked=false;else shown++});
     document.getElementById('rep-shown').textContent=repFiltered()?shown+' of '+REP_TOTAL+' shown':'';
     document.getElementById('rep-none').hidden=shown>0;document.getElementById('rep-clear').hidden=!repFiltered();repCount()}
   // Column sort: dates and counts start highest first, targets A-Z; ties fall back to newest first.
   // The choice is remembered in this browser.
   let REP_SORT={k:'st',dir:-1};
-  try{const s=JSON.parse(localStorage.getItem('repSort'));if(s&&['st','t','v','ch','s'].includes(s.k)&&(s.dir===1||s.dir===-1))REP_SORT=s}catch(e){}
+  try{const s=JSON.parse(localStorage.getItem('repSort'));if(s&&['st','t','v','ch','s','mc'].includes(s.k)&&(s.dir===1||s.dir===-1))REP_SORT=s}catch(e){}
   function repSort(k){
     REP_SORT=REP_SORT.k===k?{k,dir:-REP_SORT.dir}:{k,dir:k==='t'?1:-1};
     try{localStorage.setItem('repSort',JSON.stringify(REP_SORT))}catch(e){}
     repApplySort()}
   function repApplySort(){
-    const {k,dir}=REP_SORT,num=['v','ch','s'].includes(k),rows=[...document.querySelectorAll('#repform tr.reprow')];
+    const {k,dir}=REP_SORT,num=['v','ch','s','mc'].includes(k),rows=[...document.querySelectorAll('#repform tr.reprow')];
     if(!rows.length)return;
     const val=r=>num?+r.dataset[k]:r.dataset[k];
     rows.sort((a,b)=>{const x=val(a),y=val(b);const c=x<y?-1:x>y?1:0;return c*dir||(a.dataset.st<b.dataset.st?1:a.dataset.st>b.dataset.st?-1:0)});
@@ -91,10 +93,10 @@
   function repCsv(){
     const rows=repRows();if(!rows.length)return;
     const cell=v=>{let s=v==null?'':String(v);if(/^[=+\-@\t\r]/.test(s))s="'"+s;return /[",\r\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s};
-    const head=['Report ID','Started','Finished','Targets','Repos','Vulnerabilities','Critical/High','Known exploited (KEV)','Secrets','Report URL'];
+    const head=['Report ID','Started','Finished','Targets','Repos','Vulnerabilities','Critical/High','Known exploited (KEV)','Secrets','Misconfigs','Misconfigs Critical/High','Report URL'];
     const lines=[head.map(cell).join(',')];
     rows.forEach(r=>{const m=JSON.parse(r.dataset.m);
-      lines.push([m.id,(m.started||'').replace('T',' '),(m.finished||'').replace('T',' '),(m.targets||[]).join('; '),m.repos,m.vulns,m.critical_high,m.kev,m.secrets,
+      lines.push([m.id,(m.started||'').replace('T',' '),(m.finished||'').replace('T',' '),(m.targets||[]).join('; '),m.repos,m.vulns,m.critical_high,m.kev,m.secrets,m.misconfigs||0,m.misconfig_critical_high||0,
         location.origin+'/report/'+m.id].map(cell).join(','))});
     const a=document.createElement('a'),d=new Date(),p=n=>String(n).padStart(2,'0');
     a.href=URL.createObjectURL(new Blob(['﻿'+lines.join('\r\n')+'\r\n'],{type:'text/csv;charset=utf-8'}));

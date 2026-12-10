@@ -1,4 +1,4 @@
-"""Web GUI for OSV-Scanner + Gitleaks."""
+"""Web GUI for OSV-Scanner + Gitleaks + Trivy (misconfiguration)."""
 
 import json
 import os
@@ -42,11 +42,20 @@ def _published_urls():
 
 def tool_versions():
     out = {}
-    for t, args in (("osv-scanner", ["--version"]), ("gitleaks", ["version"]), ("git", ["--version"])):
+    tools = (
+        ("osv-scanner", ["--version"]),
+        ("gitleaks", ["version"]),
+        ("trivy", ["--version"]),
+        ("git", ["--version"]),
+    )
+    for t, args in tools:
         try:
             p = subprocess.run([t] + args, capture_output=True, text=True, timeout=10)
             line = (p.stdout or p.stderr).strip().splitlines()
-            out[t] = line[0] if line else "?"
+            v = line[0].strip() if line else "?"
+            if t == "trivy":  # first line is "Version: 0.77.0"
+                v = re.sub(r"^version:\s*", "", v, flags=re.I)
+            out[t] = v
         except Exception:
             out[t] = "not found"
     return out
@@ -286,12 +295,16 @@ def _run_job(job, job_id, targets, opts, out_dir, raw_dir, clone_root, log):
                     redact=opts["redact"],
                     do_osv=opts["osv"],
                     do_secrets=opts["secrets"],
+                    do_misconfig=opts.get("misconfig", False),
                 )
                 if t["kind"] == "url":
                     r["path"] = t["url"]
                 if head:
                     r["head"] = head
-                log(f"{t['name']}: {len(r['vulns'])} vulnerabilities, {len(r['secrets'])} secrets")
+                log(
+                    f"{t['name']}: {len(r['vulns'])} vulnerabilities, {len(r['secrets'])} secrets, "
+                    f"{len(r.get('misconfigs') or [])} misconfigurations"
+                )
                 results.append(r)
         except Exception as e:  # keep the job record useful
             log(f"Error: {e}")
@@ -321,6 +334,13 @@ def _run_job(job, job_id, targets, opts, out_dir, raw_dir, clone_root, log):
             "secrets": sum(len(r.get("secrets", [])) for r in results),
             "critical_high": sum(
                 1 for r in results for v in r.get("vulns", []) if v["severity"] in ("CRITICAL", "HIGH")
+            ),
+            "misconfigs": sum(len(r.get("misconfigs") or []) for r in results),
+            "misconfig_critical_high": sum(
+                1
+                for r in results
+                for m in r.get("misconfigs") or []
+                if m.get("severity") in ("CRITICAL", "HIGH")
             ),
         }
         ctx = dict(
@@ -687,6 +707,7 @@ def start_scan():
     opts = {
         "osv": "osv" in request.form,
         "secrets": "secrets" in request.form,
+        "misconfig": "misconfig" in request.form,
         "redact": "show_secrets" not in request.form,
         "token": (request.form.get("token") or "").strip() or None,
     }
@@ -737,10 +758,10 @@ def report_pdf(job_id):
     if not os.path.exists(src):
         abort(404)
     with PDF_LOCK:
-        tpl = os.path.join(app.root_path, "templates", "report.html")
-        if not os.path.exists(pdf) or os.path.getmtime(pdf) < max(
-            os.path.getmtime(src), os.path.getmtime(tpl)
-        ):
+        tpl_dir = os.path.join(app.root_path, "templates")
+        tpls = [os.path.join(tpl_dir, n) for n in ("report.html", "_exec_summary.html", "_style.html")]
+        newest = max([os.path.getmtime(src)] + [os.path.getmtime(t) for t in tpls if os.path.exists(t)])
+        if not os.path.exists(pdf) or os.path.getmtime(pdf) < newest:
             from weasyprint import HTML  # imported lazily: slow first import
 
             with open(src, encoding="utf-8") as f:
