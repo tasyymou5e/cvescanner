@@ -244,3 +244,9 @@ The Jinja2 templates in `app/templates` are excluded (Prettier cannot parse Jinj
 
 Python is formatted and linted with [Ruff](https://docs.astral.sh/ruff/) (settings in `pyproject.toml`):
 `pip install ruff`, then `ruff format app` and `ruff check app` (add `--fix` for safe auto-fixes).
+
+## Need help with this in production?
+
+Built and maintained by **Eric Orr** at [WCC Group](https://wccgroup.net), an independent consultancy for VDI (Omnissa Horizon, Citrix, Azure Virtual Desktop), hybrid cloud, infrastructure and Zero Trust security.
+
+Want a second set of eyes on your environment, or help rolling this out? Get in touch at [wccgroup.net](https://wccgroup.net) or follow [WCC Group on LinkedIn](https://www.linkedin.com/company/wcc-group-llc/).
